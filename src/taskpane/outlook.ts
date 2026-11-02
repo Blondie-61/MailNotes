@@ -177,6 +177,7 @@ Office.onReady((info) => {
 
 async function runOutlook() {
   setupButtons();
+  ensureMnAutocompleteDiagPanel();
 
   const sequence = ++itemChangeSequence;
 
@@ -795,150 +796,70 @@ function setupButtons() {
 
   if (noteContent) {
     let autocompleteTimer: number | undefined;
-    let notePersonsTimer: number | undefined;
+    let finalizePersonOnInput = false;
 
     const scheduleAutocompleteUpdate = () => {
       if (autocompleteTimer !== undefined) {
         window.clearTimeout(autocompleteTimer);
       }
 
+      mnAutocompleteDiag("schedule", { delayMs: 60 });
       autocompleteTimer = window.setTimeout(() => {
         autocompleteTimer = undefined;
+        mnAutocompleteDiag("timer-fired");
         void updateNoteAutocomplete(noteContent);
       }, 60);
     };
 
-    noteContent.addEventListener("beforeinput", (event) => {
-      if (!event.inputType.startsWith("insert") || event.inputType === "insertParagraph") {
-        return;
-      }
+    // Personennamen waehrend der Eingabe nicht selbst manipulieren.
+    // Insbesondere kein preventDefault()/Textknoten-Anhaengen am Rand
+    // eines bereits hervorgehobenen Tokens: WebKit verarbeitet die
+    // Eingabe nativ, ohne dass ein Zeichen doppelt eingefuegt wird.
+    // Die Hervorhebung wird erst bei Abschluss aktualisiert.
 
+    // Checkbox: nur das unmittelbar vor dem Caret stehende '[' ersetzen.
+    // Kein innerText, kein kompletter DOM-Rewrite im Tastatur-Hotpath.
+    noteContent.addEventListener("beforeinput", (event) => {
+      if (event.inputType !== "insertText" || event.data !== "]" || event.isComposing) return;
       const selection = window.getSelection();
       if (!selection || !selection.isCollapsed || selection.rangeCount === 0) return;
-
       const range = selection.getRangeAt(0);
-      let node: Node | null = range.startContainer;
-      const token =
-        node instanceof Element
-          ? node.closest(".note-person-token") as HTMLElement | null
-          : node?.parentElement?.closest(".note-person-token") as HTMLElement | null;
-
-      if (!token || !noteContent.contains(token)) return;
-
-      const tokenTextLength = token.textContent?.length ?? 0;
-      const tokenRange = document.createRange();
-      tokenRange.selectNodeContents(token);
-      tokenRange.setEnd(range.startContainer, range.startOffset);
-      const offsetInToken = tokenRange.toString().length;
-
-      // Innerhalb des Namens darf weiter editiert werden. Nur an den beiden
-      // Außenkanten verlassen wir den Highlight-Span, damit neu getippter Text
-      // nicht versehentlich Teil von @Person wird.
-      if (offsetInToken !== 0 && offsetInToken !== tokenTextLength) return;
-
-      // WebKit behaelt an einer contenteditable-Span-Grenze gern den
-      // Formatierungskontext des Spans bei. Ein blosses Verschieben des Carets
-      // vor/hinter den Token reicht deshalb nicht: das naechste Zeichen landet
-      // trotzdem wieder im blauen Span. Normale Texteingabe an der Aussenkante
-      // fuegen wir daher explizit als Geschwister-Textknoten ein.
-      if (event.inputType === "insertText" && event.data) {
-        event.preventDefault();
-
-        // Direkt hinter einem Person-Token gehoert ein weiteres gueltiges
-        // Namenszeichen noch zum Namen. Das verhindert, dass beim freien
-        // Tippen nach einem zwischenzeitlichen Highlight der letzte Buchstabe
-        // ausserhalb des blauen Spans landet. Trenner wie Leerzeichen/TAB
-        // bleiben dagegen ausserhalb und beenden die aktuelle Eingabe.
-        if (
-          offsetInToken === tokenTextLength &&
-          Array.from(event.data).every((ch) => isPersonNameLetter(ch) || ch === "-" || ch === "'" || ch === "’" || ch === ".")
-        ) {
-          const tokenText = token.lastChild instanceof Text ? token.lastChild : null;
-          if (tokenText) {
-            tokenText.data += event.data;
-          } else {
-            token.appendChild(document.createTextNode(event.data));
-          }
-
-          const inside = document.createRange();
-          inside.selectNodeContents(token);
-          inside.collapse(false);
-          selection.removeAllRanges();
-          selection.addRange(inside);
-
-          scheduleAutocompleteUpdate();
-          scheduleAutosave();
-          return;
-        }
-
-        const textNode = document.createTextNode(event.data);
-        if (offsetInToken === 0) {
-          token.parentNode?.insertBefore(textNode, token);
-        } else {
-          token.parentNode?.insertBefore(textNode, token.nextSibling);
-        }
-
-        const outside = document.createRange();
-        outside.setStart(textNode, event.data.length);
-        outside.collapse(true);
-        selection.removeAllRanges();
-        selection.addRange(outside);
-
-        scheduleAutocompleteUpdate();
-        scheduleAutosave();
-        return;
-      }
-
-      // Fuer andere Insert-Arten (z. B. Paste) bleibt die bisherige
-      // Caret-Normalisierung als Fallback erhalten.
-      const outside = document.createRange();
-      if (offsetInToken === 0) {
-        outside.setStartBefore(token);
-      } else {
-        outside.setStartAfter(token);
-      }
-      outside.collapse(true);
+      const node = range.startContainer;
+      if (!(node instanceof Text) || !noteContent.contains(node)) return;
+      const offset = range.startOffset;
+      if (offset < 1 || node.data.charAt(offset - 1) !== "[") return;
+      event.preventDefault();
+      node.replaceData(offset - 1, 1, "□");
+      range.setStart(node, offset);
+      range.collapse(true);
       selection.removeAllRanges();
-      selection.addRange(outside);
+      selection.addRange(range);
+      scheduleAutosave();
+      scheduleAutocompleteUpdate();
+    });
+
+    noteContent.addEventListener("beforeinput", (event) => {
+      if (event.inputType === "insertText" &&
+          (event.data === "@" || event.data === "#") && !event.isComposing) {
+        finalizePersonOnInput = true;
+      }
     });
 
     noteContent.oninput = () => {
+      mnAutocompleteDiag("input");
       // Im contenteditable sind innerText/DOM-Selection deutlich teurer als
       // textarea.value/selectionStart. Beides deshalb aus dem Tastatur-Hotpath
       // heraushalten und erst nach einer kurzen Tipp-Pause auswerten.
       scheduleAutosave();
       scheduleAutocompleteUpdate();
 
-      // Personen-Chips zeigen den aktuellen Editorinhalt, aber auch diese
-      // DOM-Auswertung bleibt per Debounce ausserhalb des Tastatur-Hotpaths.
-      if (notePersonsTimer !== undefined) {
-        window.clearTimeout(notePersonsTimer);
-      }
-      notePersonsTimer = window.setTimeout(() => {
-        notePersonsTimer = undefined;
-
-        // Semantisches Highlighting ist bewusst kein Teil des Tipp-Hotpaths.
-        // Solange ein #/@-Autocomplete sichtbar ist, lassen wir dessen Token
-        // komplett in Ruhe. Ein DOM-Rewrite waehrend der Auswahl kann sonst
-        // Caret/Range invalidieren und TAB an die normale Fokusnavigation
-        // durchfallen lassen.
-        const panel = document.getElementById("note-autocomplete");
-        const autocompleteVisible = Boolean(
-          panel && !panel.hidden && noteAutocompleteItems.length > 0 && noteAutocompleteKind
-        );
-
-        if (autocompleteVisible) {
-          notePersonsTimer = window.setTimeout(() => {
-            notePersonsTimer = undefined;
-            syncNotePersonHighlights(noteContent);
-            void refreshCurrentNotePersons();
-          }, 250);
-          return;
-        }
-
+      // Während des Tippens niemals Personen-Spans neu aufbauen.
+      // Nur ein ausdruecklicher neuer Marker beendet den vorherigen Namen.
+      if (finalizePersonOnInput) {
+        finalizePersonOnInput = false;
         syncNotePersonHighlights(noteContent);
         void refreshCurrentNotePersons();
-      }, 250);
+      }
     };
 
     // Outlook für Windows verwendet TAB selbst zur Fokusnavigation.
@@ -958,6 +879,7 @@ function setupButtons() {
     noteContent.onkeydown = (event) => {
       handleNoteAutocompleteKeyDown(noteContent, event);
     };
+    noteContent.addEventListener("focus", () => mnAutocompleteDiag("focus"));
 
     noteContent.onclick = () => {
       void updateNoteAutocomplete(noteContent);
@@ -1020,6 +942,13 @@ function setupButtons() {
     );
 
     noteContent.ondblclick = (event) => {
+      if (toggleNoteCheckboxAtPoint(noteContent, event)) {
+        event.preventDefault();
+        event.stopPropagation();
+        scheduleAutosave();
+        scheduleAutocompleteUpdate();
+        return;
+      }
       if (selectPersonToken(event)) {
         event.preventDefault();
         event.stopPropagation();
@@ -1027,6 +956,10 @@ function setupButtons() {
     };
 
     noteContent.onkeyup = (event) => {
+      if (event.key === "Enter" && !event.isComposing) {
+        syncNotePersonHighlights(noteContent);
+        void refreshCurrentNotePersons();
+      }
       if (event.key === "ArrowLeft" || event.key === "ArrowRight" ||
           event.key === "Home" || event.key === "End") {
         void updateNoteAutocomplete(noteContent);
@@ -1034,14 +967,15 @@ function setupButtons() {
     };
 
     noteContent.onblur = () => {
+      mnAutocompleteDiag("blur");
       if (autocompleteTimer !== undefined) {
         window.clearTimeout(autocompleteTimer);
         autocompleteTimer = undefined;
       }
-      if (notePersonsTimer !== undefined) {
-        window.clearTimeout(notePersonsTimer);
-        notePersonsTimer = undefined;
-      }
+      finalizePersonOnInput = false;
+      // Blur: ohne erneutes Fokussieren die Hervorhebung abschliessen.
+      syncNotePersonHighlights(noteContent, false);
+      void refreshCurrentNotePersons();
       window.setTimeout(closeNoteAutocomplete, 120);
       void requestAutosave(true);
     };
@@ -1241,6 +1175,12 @@ async function deleteCurrentNote(): Promise<void> {
   const confirmed = await confirmNoteDeletion();
   if (!confirmed) return;
 
+  // Waehrend der Bestaetigung kann Outlook die ausgewaehlte Mail wechseln.
+  // In diesem Fall darf weder die alte Notiz geloescht noch die neue
+  // Mailanzeige durch die asynchrone Antwort ueberschrieben werden.
+  const deleteSequence = itemChangeSequence;
+  if (getCurrentMailSnapshot()?.messageId !== identity.messageId) return;
+
   // Noch nicht gestartete Autosaves verwerfen und einen bereits laufenden
   // Speichervorgang zuerst sauber beenden. So kann ein verspäteter POST die
   // eben gelöschte Notiz nicht unmittelbar wiederherstellen.
@@ -1248,6 +1188,8 @@ async function deleteCurrentNote(): Promise<void> {
   if (autosaveActivePromise) {
     await autosaveActivePromise;
   }
+  if (deleteSequence !== itemChangeSequence ||
+      getCurrentMailSnapshot()?.messageId !== identity.messageId) return;
 
   const params = new URLSearchParams();
   if (currentMailNotesId) params.append("mailNotesId", currentMailNotesId);
@@ -1267,23 +1209,18 @@ async function deleteCurrentNote(): Promise<void> {
       throw new Error("Agent returned HTTP " + response.status);
     }
 
-    currentNoteExists = false;
-    currentNoteIsFavorite = false;
     invalidateNoteAutocompleteCache();
 
-    setEditorText("note-content", "");
-    setEditorText("note-links", "");
-    setNoteMeta("", "");
-    setAutosaveStatus("");
-    updateFavoriteButton();
-
-    await renderLinks(itemChangeSequence);
-    await renderBacklinks(currentMailNotesId || identity.messageId, itemChangeSequence);
-    await refreshCurrentNoteTags();
-    await refreshCurrentNotePersons();
+    // Den Zustand nach dem DELETE aus der Datenbank neu einlesen, statt
+    // nur einzelne UI-Felder lokal zurueckzusetzen. Das aktualisiert auch
+    // Links, Backlinks, Metadaten und die Schaltflaechen konsistent.
+    // Ein zwischenzeitlicher Mailwechsel darf dabei nicht ueberschrieben werden.
+    if (deleteSequence === itemChangeSequence &&
+        getCurrentMailSnapshot()?.messageId === identity.messageId) {
+      await loadNote(deleteSequence);
+    }
     await refreshStatisticsCounts();
     await refreshSearchForCurrentState();
-    void synchronizeMailNotesCategoryForCurrentItem();
   } catch (error) {
     console.error("Notiz konnte nicht gelöscht werden:", error);
     window.alert("Die Notiz konnte nicht gelöscht werden.");
@@ -1300,6 +1237,104 @@ async function refreshStatisticsCounts(): Promise<void> {
     setInfoText("persons-count", stats.persons);
   } catch {
     // Komfortinformation: Fehler beeinflussen das Add-in nicht.
+  }
+}
+
+// Temporäre Diagnose: keine Namen, Notizinhalte oder Suchtexte protokollieren.
+const MN_AUTOCOMPLETE_DIAG = true;
+let mnAutocompleteDiagStart = Date.now();
+const mnAutocompleteDiagLines: string[] = [];
+const MN_AUTOCOMPLETE_DIAG_MAX_LINES = 100;
+
+// Reine Anzeige der vorhandenen Diagnose; keine Eingriffe in Editor oder Autocomplete.
+function ensureMnAutocompleteDiagPanel(): void {
+  if (!document.body || document.getElementById("mn-auto-diag-toggle")) return;
+
+  const toggle = document.createElement("button");
+  toggle.id = "mn-auto-diag-toggle";
+  toggle.type = "button";
+  toggle.textContent = "🔍 Diagnose";
+  toggle.title = "Autocomplete-Diagnose ein-/ausblenden";
+  toggle.style.cssText = "position:fixed;right:10px;bottom:10px;z-index:2147483646;" +
+    "padding:6px 10px;border:1px solid #888;border-radius:6px;background:#fff;color:#222;cursor:pointer;";
+
+  const panel = document.createElement("section");
+  panel.id = "mn-auto-diag-panel";
+  panel.hidden = true;
+  panel.style.cssText = "position:fixed;right:10px;bottom:46px;width:min(540px,calc(100vw - 20px));" +
+    "height:300px;z-index:2147483646;background:#fff;color:#222;border:1px solid #888;" +
+    "box-shadow:0 3px 12px #0004;padding:8px;box-sizing:border-box;display:flex;flex-direction:column;gap:6px;";
+  // display:flex per Inline-Style darf [hidden] nicht überschreiben.
+  panel.style.display = "none";
+
+  const controls = document.createElement("div");
+  controls.style.cssText = "display:flex;align-items:center;gap:8px;";
+  const title = document.createElement("strong");
+  title.textContent = "MN-AutoDiag (letzte 100 Ereignisse)";
+  title.style.flex = "1";
+  const copy = document.createElement("button");
+  copy.type = "button";
+  copy.textContent = "Protokoll kopieren";
+  const clear = document.createElement("button");
+  clear.type = "button";
+  clear.textContent = "Leeren";
+  controls.append(title, copy, clear);
+
+  const output = document.createElement("pre");
+  output.id = "mn-auto-diag-output";
+  output.style.cssText = "margin:0;flex:1;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;" +
+    "font:11px/1.4 monospace;user-select:text;";
+  output.textContent = mnAutocompleteDiagLines.join("\n");
+
+  toggle.addEventListener("click", () => {
+    panel.hidden = !panel.hidden;
+    panel.style.display = panel.hidden ? "none" : "flex";
+    if (!panel.hidden) output.scrollTop = output.scrollHeight;
+  });
+  copy.addEventListener("click", async () => {
+    const value = mnAutocompleteDiagLines.join("\n");
+    try {
+      await navigator.clipboard.writeText(value);
+      copy.textContent = "Kopiert ✓";
+      window.setTimeout(() => { copy.textContent = "Protokoll kopieren"; }, 1200);
+    } catch {
+      // Clipboard kann in Office-WebViews gesperrt sein: Text manuell auswählbar.
+      copy.textContent = "Bitte Text markieren und kopieren";
+    }
+  });
+  clear.addEventListener("click", () => {
+    mnAutocompleteDiagLines.length = 0;
+    output.textContent = "";
+  });
+  panel.append(controls, output);
+  document.body.append(panel, toggle);
+}
+
+function mnAutocompleteDiag(event: string, details: Record<string, unknown> = {}): void {
+  if (!MN_AUTOCOMPLETE_DIAG) return;
+  // Einzeltasten nicht im Klartext protokollieren; nur Steuertasten bleiben sichtbar.
+  const safeDetails = { ...details };
+  if (typeof safeDetails.key === "string" && safeDetails.key.length === 1) {
+    safeDetails.key = "<Zeichen>";
+  }
+  const line = `[MN-AutoDiag] ${new Date().toLocaleTimeString()} +${Date.now() - mnAutocompleteDiagStart}ms ` +
+    `${event} ${JSON.stringify(safeDetails)}`;
+  console.info(line);
+  mnAutocompleteDiagLines.push(line);
+  if (mnAutocompleteDiagLines.length > MN_AUTOCOMPLETE_DIAG_MAX_LINES) {
+    mnAutocompleteDiagLines.shift();
+  }
+  try {
+    ensureMnAutocompleteDiagPanel();
+    const output = document.getElementById("mn-auto-diag-output");
+    if (output) {
+      output.textContent = mnAutocompleteDiagLines.join("\n");
+      if (output.parentElement && !output.parentElement.hidden) {
+        output.scrollTop = output.scrollHeight;
+      }
+    }
+  } catch {
+    // Diagnose darf den Editor niemals beeinträchtigen.
   }
 }
 
@@ -1369,6 +1404,75 @@ function setNoteEditorCaret(editor: HTMLElement, offset: number): void {
   range.collapse(false);
   selection?.removeAllRanges();
   selection?.addRange(range);
+}
+
+// Checkboxen sind normale Unicode-Zeichen, keine HTML-Controls.
+// Nur den getroffenen Textknoten aendern; @Person und Zeilenumbrueche bleiben intakt.
+function toggleNoteCheckboxAtPoint(editor: HTMLElement, event: MouseEvent): boolean {
+  const doc = document as Document & {
+    caretRangeFromPoint?: (x: number, y: number) => Range | null;
+    caretPositionFromPoint?: (x: number, y: number) => { offsetNode: Node; offset: number } | null;
+  };
+  const hit = doc.caretRangeFromPoint?.(event.clientX, event.clientY);
+  const position = hit ? null : doc.caretPositionFromPoint?.(event.clientX, event.clientY);
+  const node = hit?.startContainer ?? position?.offsetNode;
+  const offset = hit?.startOffset ?? position?.offset;
+  if (!(node instanceof Text) || offset === undefined || !editor.contains(node)) return false;
+  const value = node.data;
+  const index = [offset, offset - 1].find(
+    (i) => i >= 0 && i < value.length && (value[i] === "□" || value[i] === "☑")
+  );
+  if (index === undefined) return false;
+  node.replaceData(index, 1, value[index] === "□" ? "☑" : "□");
+  const selection = window.getSelection();
+  if (selection) {
+    const caret = document.createRange();
+    caret.setStart(node, index + 1);
+    caret.collapse(true);
+    selection.removeAllRanges();
+    selection.addRange(caret);
+  }
+  return true;
+}
+
+function replaceNoteEditorRangeInDom(
+  editor: HTMLElement, start: number, end: number, replacement: string
+): number {
+  // Textoffsets auf echte DOM-Positionen abbilden, ohne den gesamten
+  // contenteditable-Inhalt zu ersetzen. Bei unerwarteter DOM-Struktur
+  // bleibt der bisherige, bewaehrte Fallback erhalten.
+  const walker = document.createTreeWalker(editor, NodeFilter.SHOW_TEXT);
+  const nodes: Text[] = [];
+  let node: Node | null;
+  while ((node = walker.nextNode())) nodes.push(node as Text);
+  const total = nodes.reduce((sum, text) => sum + text.length, 0);
+  if (!nodes.length || start < 0 || end < start || end > total) {
+    return replaceNoteEditorRange(editor, start, end, replacement);
+  }
+  const locate = (offset: number): { node: Text; offset: number } => {
+    let remaining = offset;
+    for (const text of nodes) {
+      if (remaining <= text.length) return { node: text, offset: remaining };
+      remaining -= text.length;
+    }
+    const last = nodes[nodes.length - 1];
+    return { node: last, offset: last.length };
+  };
+  const from = locate(start);
+  const to = locate(end);
+  const range = document.createRange();
+  range.setStart(from.node, from.offset);
+  range.setEnd(to.node, to.offset);
+  range.deleteContents();
+  const inserted = document.createTextNode(replacement);
+  range.insertNode(inserted);
+  const caret = document.createRange();
+  caret.setStart(inserted, inserted.length);
+  caret.collapse(true);
+  const selection = window.getSelection();
+  selection?.removeAllRanges();
+  selection?.addRange(caret);
+  return start + replacement.length;
 }
 
 function replaceNoteEditorRange(
@@ -1482,7 +1586,7 @@ function renderNotePersonHighlights(editor: HTMLElement, caretOffset?: number): 
   }
 }
 
-function syncNotePersonHighlights(editor: HTMLElement): void {
+function syncNotePersonHighlights(editor: HTMLElement, restoreCaret = true): void {
   const text = getEditorText("note-content");
   const expected = findNotePersons(text).map((person) => person.text);
   const current = Array.from(editor.querySelectorAll<HTMLElement>(".note-person-token"))
@@ -1500,7 +1604,7 @@ function syncNotePersonHighlights(editor: HTMLElement): void {
   // x @Name sie wieder erhaelt.
   const selection = getNoteEditorSelection(editor);
   const caret = selection?.end;
-  renderNotePersonHighlights(editor, caret);
+  renderNotePersonHighlights(editor, restoreCaret ? caret : undefined);
 }
 
 function getNoteAutocompleteContext(
@@ -1559,7 +1663,9 @@ async function loadNoteAutocompleteItems(
     return noteAutocompletePersons;
   }
 
+  mnAutocompleteDiag("fetch-start", { kind });
   const response = await fetchAgentWithStartupRetry(kind === "tag" ? "/tags" : "/persons");
+  mnAutocompleteDiag("fetch-response", { kind, status: response.status });
   const result = await response.json();
   const items: NoteAutocompleteItem[] = Array.isArray(result.items) ? result.items : [];
 
@@ -1600,6 +1706,7 @@ function rankNoteAutocompleteItems(
 
 async function updateNoteAutocomplete(editor: HTMLElement): Promise<void> {
   const context = getNoteAutocompleteContext(editor);
+  mnAutocompleteDiag("update-start", { kind: context?.kind ?? null, queryLength: context?.query.length ?? 0 });
   if (!context) {
     noteAutocompleteContext = null;
     closeNoteAutocomplete();
@@ -1611,7 +1718,10 @@ async function updateNoteAutocomplete(editor: HTMLElement): Promise<void> {
 
   try {
     const allItems = await loadNoteAutocompleteItems(context.kind);
-    if (requestSequence !== noteAutocompleteRequestSequence) return;
+    if (requestSequence !== noteAutocompleteRequestSequence) {
+      mnAutocompleteDiag("update-stale", { requestSequence, latest: noteAutocompleteRequestSequence });
+      return;
+    }
 
     const currentContext = getNoteAutocompleteContext(editor);
     if (!currentContext || currentContext.kind !== context.kind ||
@@ -1620,6 +1730,7 @@ async function updateNoteAutocomplete(editor: HTMLElement): Promise<void> {
     }
 
     const items = rankNoteAutocompleteItems(allItems, context.query);
+    mnAutocompleteDiag("update-results", { kind: context.kind, total: allItems.length, matches: items.length });
     if (items.length === 0) {
       closeNoteAutocomplete();
       return;
@@ -1629,7 +1740,9 @@ async function updateNoteAutocomplete(editor: HTMLElement): Promise<void> {
     noteAutocompleteItems = items;
     noteAutocompleteSelectedIndex = 0;
     renderNoteAutocomplete(editor);
+    mnAutocompleteDiag("panel-shown", { kind: context.kind, count: items.length });
   } catch (error) {
+    mnAutocompleteDiag("update-error", { message: String(error) });
     console.error("Auto-Complete konnte nicht geladen werden:", error);
     closeNoteAutocomplete();
   }
@@ -1678,6 +1791,51 @@ function renderNoteAutocomplete(editor: HTMLElement): void {
   });
 }
 
+// Beim Uebernehmen niemals einen gespeicherten Offset gegen ein inzwischen
+// veraendertes contenteditable-DOM verwenden. Den @/#-Bereich direkt aus
+// der aktuellen, kollabierten Browser-Selection bestimmen.
+function getLiveAutocompleteRange(
+  editor: HTMLElement, kind: NoteAutocompleteKind
+): Range | null {
+  const selection = window.getSelection();
+  if (!selection || !selection.isCollapsed || selection.rangeCount !== 1) return null;
+  const caret = selection.getRangeAt(0);
+  if (!editor.contains(caret.startContainer)) return null;
+
+  const prefix = document.createRange();
+  prefix.selectNodeContents(editor);
+  prefix.setEnd(caret.startContainer, caret.startOffset);
+  const before = prefix.toString();
+  const lineStart = Math.max(before.lastIndexOf("\n"), before.lastIndexOf("\r")) + 1;
+  const line = before.substring(lineStart);
+  const marker = kind === "person" ? "@" : "#";
+  const markerIndex = line.lastIndexOf(marker);
+  if (markerIndex < 0) return null;
+  const absoluteIndex = lineStart + markerIndex;
+  if (absoluteIndex > 0 && !/[ \t\r\n]/.test(before[absoluteIndex - 1])) return null;
+  const query = before.substring(absoluteIndex + 1);
+  if (kind === "person" ? /[\t#@]/.test(query) : /[\s#@]/.test(query)) return null;
+
+  // DOM-Textknoten statt innerText-Offsets verwenden. Bei abweichender
+  // Darstellung (z. B. BR-Elemente) lieber nicht ersetzen als Text duplizieren.
+  const walker = document.createTreeWalker(editor, NodeFilter.SHOW_TEXT);
+  let node: Node | null;
+  let consumed = 0;
+  while ((node = walker.nextNode())) {
+    const value = (node as Text).data;
+    const next = consumed + value.length;
+    if (absoluteIndex >= consumed && absoluteIndex < next && value[absoluteIndex - consumed] === marker) {
+      const result = document.createRange();
+      result.setStart(node, absoluteIndex - consumed);
+      result.setEnd(caret.startContainer, caret.startOffset);
+      if (result.toString() === before.substring(absoluteIndex)) return result;
+      return null;
+    }
+    consumed = next;
+  }
+  return null;
+}
+
 function applyNoteAutocompleteSelection(
   editor: HTMLElement,
   index: number
@@ -1688,7 +1846,10 @@ function applyNoteAutocompleteSelection(
   const context = getNoteAutocompleteContext(editor);
   const item = noteAutocompleteItems[index];
 
-  if (!context || !item || context.kind !== noteAutocompleteKind) {
+  mnAutocompleteDiag("selection-context", { kind: context?.kind ?? null,
+    queryLength: context?.query.length ?? 0, hasItem: Boolean(item) });
+  if (!context || !item || context.kind !== noteAutocompleteKind ||
+      (context.query.trim() && !item.name.toLocaleLowerCase().includes(context.query.trim().toLocaleLowerCase()))) {
     closeNoteAutocomplete();
     return;
   }
@@ -1697,9 +1858,28 @@ function applyNoteAutocompleteSelection(
   const terminator = context.kind === "person" ? "\t" : " ";
   const replacement = marker + item.name + terminator;
 
-  const newCaret = replaceNoteEditorRange(editor, context.start, context.end, replacement);
+  // Der Kontext wird direkt vor der Uebernahme erneut bestimmt. Die
+  // Ersetzung erfolgt im vorhandenen DOM statt ueber setEditorText(),
+  // damit kein benachbarter Textknoten/Unicode-Buchstabe versetzt wird.
+  const liveRange = getLiveAutocompleteRange(editor, context.kind);
+  if (!liveRange) {
+    mnAutocompleteDiag("selection-no-live-range");
+    // Kein unsicherer Fallback auf alte Offsets: sonst bleibt z. B. @s stehen.
+    closeNoteAutocomplete();
+    return;
+  }
+  mnAutocompleteDiag("selection-apply", { kind: context.kind });
+  liveRange.deleteContents();
+  const inserted = document.createTextNode(replacement);
+  liveRange.insertNode(inserted);
+  const caret = document.createRange();
+  caret.setStart(inserted, inserted.length);
+  caret.collapse(true);
+  const selection = window.getSelection();
+  selection?.removeAllRanges();
+  selection?.addRange(caret);
   if (context.kind === "person") {
-    renderNotePersonHighlights(editor, newCaret);
+    syncNotePersonHighlights(editor);
   }
 
   closeNoteAutocomplete();
@@ -1765,6 +1945,8 @@ function handleNoteAutocompleteKeyDown(
   }
 
   const currentContext = getNoteAutocompleteContext(editor);
+  mnAutocompleteDiag("keydown", { key: event.key, panelVisible, kind: currentContext?.kind ?? null,
+    queryLength: currentContext?.query.length ?? 0, itemCount: noteAutocompleteItems.length });
   const autocompleteActive = Boolean(
     panelVisible &&
     currentContext &&
@@ -1794,6 +1976,7 @@ function handleNoteAutocompleteKeyDown(
 
     if (event.key === "Enter" || event.key === "Tab") {
       event.preventDefault();
+      mnAutocompleteDiag("select-attempt", { index: noteAutocompleteSelectedIndex });
       applyNoteAutocompleteSelection(editor, noteAutocompleteSelectedIndex);
       return true;
     }
@@ -3155,6 +3338,13 @@ async function saveNoteSnapshot(snapshot: NoteSaveSnapshot): Promise<any> {
   body.append("mailboxAddress", snapshot.mailboxAddress);
   body.append("mailDate", snapshot.mailDate);
   body.append("content", snapshot.content);
+  // JSON-escape Unicode as ASCII before Indy parses form parameters.
+  // JSON.stringify also preserves newlines, quotes and backslashes.
+  const contentJsonAscii = JSON.stringify(snapshot.content).replace(
+    /[^\x00-\x7F]/g,
+    (character) => "\\u" + character.charCodeAt(0).toString(16).padStart(4, "0")
+  );
+  body.append("contentJsonAscii", contentJsonAscii);
   body.append("links", snapshot.links);
 
   // Keine Notizinhalte oder Mail-IDs in die Entwicklerkonsole schreiben.
@@ -5217,24 +5407,44 @@ async function showRepairQueue(): Promise<void> {
         "Bitte anhand der angezeigten Angaben manuell suchen und die Mail anschließend in einem eigenen Fenster öffnen.";
       searchFeedback.hidden = false;
     } else {
+      // Office.js bietet keine API zum Setzen des Outlook-Suchbereichs.
+      // Der Suchtext muss auch ohne Zwischenablage (insbesondere Windows)
+      // sichtbar und per Tastatur erreichbar sein.
+      const searchInput = document.createElement("textarea");
+      searchInput.readOnly = true;
+      searchInput.rows = 2;
+      searchInput.value = searchText;
+      searchInput.setAttribute("aria-label", "Outlook-Suchbegriff");
+      searchInput.style.width = "100%";
+      searchInput.style.boxSizing = "border-box";
+      searchInput.style.marginTop = "6px";
+      searchInput.style.resize = "vertical";
+      searchInput.hidden = true;
+
       searchButton.onclick = async () => {
-        if (!navigator.clipboard) {
-          searchFeedback.textContent =
-            "Der Suchtext konnte nicht automatisch kopiert werden: „" + searchText + "“. " +
-            "Bitte den Suchtext manuell in Outlook eingeben und die passende Mail in einem eigenen Fenster öffnen.";
-          searchFeedback.hidden = false;
-          return;
+        searchInput.hidden = false;
+        searchFeedback.hidden = false;
+        searchInput.focus();
+        searchInput.select();
+
+        let copied = false;
+        try {
+          if (navigator.clipboard?.writeText) {
+            await navigator.clipboard.writeText(searchText);
+            copied = true;
+          }
+        } catch (error) {
+          console.info("Outlook-Suchbegriff: Zwischenablage nicht verfügbar", error);
         }
 
-        await navigator.clipboard.writeText(searchText);
-
-        searchButton.textContent = "Suchbegriff erneut kopieren";
+        searchButton.textContent = "Suchbegriff erneut anzeigen";
         searchFeedback.textContent =
-          "Für die Outlook-Suche in die Zwischenablage kopiert: „" + searchText + "“. " +
-          "Oben im Suchfeld in Outlook einfügen, die passende Mail suchen und anschließend in einem eigenen Fenster öffnen. " +
-          "MailNotes aktualisiert die Mail-Zuordnung dann automatisch.";
-        searchFeedback.hidden = false;
+          (copied ? "Suchbegriff kopiert. " : "Suchbegriff unten markiert. Mit Strg+C (Windows) bzw. Cmd+C (Mac) kopieren. ") +
+          "In Outlook im Suchfeld einfügen und als Suchbereich „Alle Postfächer“ wählen. " +
+          "Die gefundene Mail in einem eigenen Fenster öffnen; MailNotes ordnet sie dann automatisch neu zu. " +
+          "Der Suchbereich lässt sich über Office.js derzeit nicht automatisch umschalten.";
       };
+      actions.appendChild(searchInput);
     }
     actions.appendChild(searchButton);
 
