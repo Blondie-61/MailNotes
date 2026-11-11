@@ -15,13 +15,11 @@ npm run build
 
 echo
 echo "[2/3] GitHub-Pages-Verzeichnis aktualisieren..."
-rm -rf docs
-mkdir -p docs
-cp -R dist/. docs/
+node scripts/addin-package.cjs deploy dist docs
 
 echo
-echo "[3/3] Manifest aktualisieren..."
-node scripts/updateManifest.js
+echo "[3/3] Build-Pruefsummen pruefen..."
+node scripts/addin-package.cjs validate dist
 
 echo
 echo "========================================"

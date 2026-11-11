@@ -115,7 +115,7 @@ module.exports = async (env, options) => {
         patterns: [
           { from: "assets/*", to: "assets/[name][ext][query]" },
           {
-            from: "manifest*.xml",
+            from: "manifest.xml",
             to: "[name][ext]",
             transform(content) {
               if (dev) return content;
