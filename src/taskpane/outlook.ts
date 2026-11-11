@@ -9,6 +9,20 @@ const AgentUrl = MailNotesConfig.agentUrl;
 const ENABLE_LOGGING = MailNotesConfig.enableLogging;
 
 let itemChangeSequence = 0;
+const NOTE_IMAGE_REFERENCE = /!\[((?:\\.|[^\]\\\r\n])*)\]\(mailnotes-image:([a-fA-F0-9]{8}(?:-[a-fA-F0-9]{4}){3}-[a-fA-F0-9]{12})\)/;
+const NOTE_IMAGE_LIMIT = 5 * 1024 * 1024;
+const NOTE_JSON_LIMIT = 24 * 1024 * 1024;
+
+type NoteImageUpload = { imageId: string; mediaType: string; dataBase64: string };
+type NoteImageState = {
+  revision: number;
+  uploads: Map<string, NoteImageUpload>;
+  conflict: boolean;
+};
+
+let noteImageState: NoteImageState | null = null;
+const unsavedImageDrafts = new Map<string, NoteSaveSnapshot>();
+
 let currentMailNotesId = "";
 let shlStatusResetTimer: number | undefined;
 let repairQueueCount = 0;
@@ -76,6 +90,55 @@ let noteAutocompletePersons: PersonInfo[] | null = null;
 let noteAutocompleteRequestSequence = 0;
 
 const AUTOSAVE_DELAY_MS = 800;
+
+// TEMPORAERE DIAGNOSE: ausschliesslich Zeitmessung, keine Textinhalte.
+// In der WebView-Konsole nach [MN-PERF] filtern.
+let diagnosticsEnabled = false;
+const MN_PERF_SLOW_MS = 25;
+let mnPerfLastKeydown = 0;
+let mnPerfLastKey = "";
+function mnPerfLog(label: string, durationMs: number, extra = ""): void {
+  if (!diagnosticsEnabled || durationMs < MN_PERF_SLOW_MS) return;
+  mnPerfAppend(`[MN-PERF] ${label}: ${durationMs.toFixed(1)}ms${extra ? " " + extra : ""}`);
+}
+function mnPerfMeasure<T>(label: string, fn: () => T): T {
+  if (!diagnosticsEnabled) return fn();
+  const started = performance.now();
+  try { return fn(); }
+  finally { mnPerfLog(label, performance.now() - started); }
+}
+function mnPerfInstall(editor: HTMLElement): void {
+  if (!diagnosticsEnabled) return;
+  mnPerfAppend("[MN-PERF] Diagnose aktiv; keine Notizinhalte werden protokolliert");
+  editor.addEventListener("keydown", (event) => {
+    mnPerfLastKeydown = performance.now();
+    mnPerfLastKey = event.key.length === 1 ? "character" : event.key;
+  }, true);
+  editor.addEventListener("beforeinput", () => {
+    if (mnPerfLastKeydown) mnPerfLog("keydown -> beforeinput", performance.now() - mnPerfLastKeydown, mnPerfLastKey);
+  }, true);
+  editor.addEventListener("input", () => {
+    if (mnPerfLastKeydown) mnPerfLog("keydown -> input", performance.now() - mnPerfLastKeydown, mnPerfLastKey);
+  }, true);
+  // Event-Loop-Lag misst Blockaden auch ausserhalb der Eingabe-Handler.
+  let expected = performance.now() + 250;
+  window.setInterval(() => {
+    const now = performance.now();
+    const lag = now - expected;
+    if (lag >= 150) mnPerfAppend(`[MN-PERF] event-loop lag: ${lag.toFixed(1)}ms`);
+    expected = now + 250;
+  }, 250);
+  // Long Tasks werden von WebKit nicht auf allen Plattformen unterstuetzt.
+  try {
+    const observer = new PerformanceObserver((list) => {
+      for (const entry of list.getEntries()) {
+        mnPerfAppend(`[MN-PERF] longtask: ${entry.duration.toFixed(1)}ms`);
+      }
+    });
+    observer.observe({ entryTypes: ["longtask"] });
+  } catch { /* Browser ohne Long-Task-API */ }
+}
+
 let autosaveTimer: number | undefined;
 let autosaveRevision = 0;
 let autosaveCompletedRevision = 0;
@@ -85,7 +148,7 @@ let autosaveSuppressed = false;
 let autosavePendingSnapshot: NoteSaveSnapshot | null = null;
 
 function log(...args: any[]) {
-  if (ENABLE_LOGGING) {
+  if (diagnosticsEnabled && ENABLE_LOGGING) {
     console.log(...args);
   }
 }
@@ -124,7 +187,7 @@ async function fetchAgentWithStartupRetry(
 }
 
 function fileLog(event: string, data?: unknown): void {
-  if (!ENABLE_LOGGING) {
+  if (!diagnosticsEnabled || !ENABLE_LOGGING) {
     return;
   }
 
@@ -177,7 +240,7 @@ Office.onReady((info) => {
 
 async function runOutlook() {
   setupButtons();
-  ensureMnAutocompleteDiagPanel();
+  void initializeDiagnostics();
 
   const sequence = ++itemChangeSequence;
 
@@ -189,7 +252,10 @@ async function runOutlook() {
 }
 
 async function handleItemChanged() {
-  await requestAutosave(true);
+  const saved = await requestAutosave(true);
+  if (!saved && autosavePendingSnapshot?.imageState) {
+    unsavedImageDrafts.set(autosavePendingSnapshot.messageId, autosavePendingSnapshot);
+  }
   const sequence = ++itemChangeSequence;
 
   log("ItemChanged", sequence);
@@ -376,6 +442,7 @@ function clearCurrentMailDisplay() {
   updateFavoriteButton();
   cancelPendingAutosave();
   currentMailNotesId = "";
+  noteImageState = null;
   currentGmlActive = false;
   currentMailKnown = false;
 
@@ -744,6 +811,662 @@ async function synchronizeMailNotesCategoryForCurrentItem(previousCategoryName: 
   }
 }
 
+// Markdown-Prototyp: Die gespeicherte Notiz bleibt unveraenderter Klartext.
+// Nur die Ansicht wird aus sicheren DOM-Textknoten aufgebaut (kein innerHTML).
+let noteMarkdownEditing = false;
+let noteMarkdownLinkDialogOpen = false;
+
+// Kleine, sichere Inline-Markdown-Darstellung. Kein HTML-Parsing und keine
+// Veraenderung des gespeicherten Texts. Verschachtelung von ** und * ist erlaubt.
+// Nur sichere, explizite Web- und Mail-Links. Kein javascript:, data: usw.
+function mnSafeNoteLinkUrl(value: string): string | null {
+  try {
+    const url = new URL(value);
+    if (url.protocol !== "https:" && url.protocol !== "http:" && url.protocol !== "mailto:") return null;
+    if (url.protocol !== "mailto:" && !url.hostname) return null;
+    return url.href;
+  } catch { return null; }
+}
+
+function appendNoteMarkdown(parent: Node, text: string, checkboxCounter: { value: number }): void {
+  let cursor = 0;
+  let plainStart = 0;
+  const flushPlain = (end: number) => {
+    if (end > plainStart) parent.appendChild(document.createTextNode(text.slice(plainStart, end)));
+  };
+  while (cursor < text.length) {
+    const character = text[cursor];
+    if (character === "□" || character === "☑") {
+      flushPlain(cursor);
+      const box = document.createElement("span");
+      box.className = "note-markdown-checkbox";
+      box.textContent = character;
+      box.dataset.checkboxIndex = String(checkboxCounter.value++);
+      parent.appendChild(box);
+      cursor++;
+      plainStart = cursor;
+      continue;
+    }
+    if (character === "!" && noteImageState) {
+      const match = NOTE_IMAGE_REFERENCE.exec(text.slice(cursor));
+      if (match?.index === 0) {
+        const imageId = match[2].toLowerCase();
+        const upload = noteImageState.uploads.get(imageId);
+        if (upload || currentMailNotesId) {
+          flushPlain(cursor);
+          const image = document.createElement("img");
+          image.className = "note-markdown-image";
+          image.alt = match[1];
+          image.src = upload
+            ? "data:" + upload.mediaType + ";base64," + upload.dataBase64
+            : AgentUrl + "/note/image?" + new URLSearchParams({
+                mailNotesId: currentMailNotesId,
+                imageId
+              }).toString();
+          checkboxCounter.value += (match[0].match(/[□☑]/g) || []).length;
+          parent.appendChild(image);
+          cursor += match[0].length;
+          plainStart = cursor;
+          continue;
+        }
+      }
+    }
+    if (character === "[") {
+      const match = /^\[([^\]\n]+)\]\((https?:\/\/[^\s)]+|mailto:[^\s)]+)\)/i.exec(text.slice(cursor));
+      if (match) {
+        const href = mnSafeNoteLinkUrl(match[2]);
+        if (href) {
+          flushPlain(cursor);
+          const anchor = document.createElement("a");
+          anchor.className = "note-markdown-link";
+          anchor.href = href;
+          anchor.target = "_blank";
+          anchor.rel = "noopener noreferrer";
+          anchor.textContent = match[1];
+          checkboxCounter.value += (match[1].match(/[□☑]/g) || []).length;
+          parent.appendChild(anchor);
+          cursor += match[0].length;
+          plainStart = cursor;
+          continue;
+        }
+      }
+    }
+    if (character === "`") {
+      const closing = text.indexOf("`", cursor + 1);
+      if (closing > cursor + 1) {
+        flushPlain(cursor);
+        const code = document.createElement("code");
+        code.className = "note-markdown-inline-code";
+        code.textContent = text.slice(cursor + 1, closing);
+        // Auch Code darf Checkbox-Ordinale nicht verschieben.
+        checkboxCounter.value += (code.textContent.match(/[□☑]/g) || []).length;
+        parent.appendChild(code);
+        cursor = closing + 1;
+        plainStart = cursor;
+        continue;
+      }
+    }
+    // Drei Sterne können äußere Kursivschrift mit innerem Fettdruck
+    // oder äußeren Fettdruck mit innerer Kursivschrift eröffnen.
+    const followingStars = text.startsWith("***", cursor)
+      ? /\*+/.exec(text.slice(cursor + 3))?.[0].length : 0;
+    const marker = text.startsWith("***", cursor) && followingStars === 2 ? "*"
+      : text.startsWith("**", cursor) ? "**"
+      : text.startsWith("~~", cursor) ? "~~"
+      : text.startsWith("++", cursor) ? "++"
+      : character === "*" ? "*" : null;
+    if (marker) {
+      // Ein einzelnes * darf nicht Teil eines **-Markers sein.
+      if (marker === "*" && !text.startsWith("***", cursor) &&
+          (text[cursor - 1] === "*" || text[cursor + 1] === "*")) {
+        cursor++;
+        continue;
+      }
+      let closing = -1;
+      for (let pos = cursor + (text.startsWith("***", cursor) ? 3 : marker.length); pos < text.length; pos++) {
+        if (!text.startsWith(marker, pos)) continue;
+        if (marker === "*") {
+          if (text[pos + 1] === "*") continue;
+          let runStart = pos;
+          while (runStart > cursor && text[runStart - 1] === "*") runStart--;
+          // Zwei Sterne gehören zum inneren Fettdruck. Bei drei Sternen
+          // schließen die ersten beiden fett und der letzte kursiv.
+          if ((pos - runStart + 1) % 2 === 0) continue;
+        }
+        if (marker === "**" && text[pos + 2] === "*") continue;
+        closing = pos;
+        break;
+      }
+      if (closing > cursor + marker.length) {
+        flushPlain(cursor);
+        const tag = marker === "**" ? "strong" : marker === "*" ? "em"
+          : marker === "~~" ? "del" : "u";
+        const element = document.createElement(tag);
+        appendNoteMarkdown(element, text.slice(cursor + marker.length, closing), checkboxCounter);
+        parent.appendChild(element);
+        cursor = closing + marker.length;
+        plainStart = cursor;
+        continue;
+      }
+    }
+    cursor++;
+  }
+  flushPlain(text.length);
+}
+
+function renderNoteMarkdownView(): void {
+  const view = document.getElementById("note-markdown-view");
+  if (!view || noteMarkdownEditing) return;
+  const source = getEditorText("note-content");
+  view.replaceChildren();
+  if (!source) {
+    view.textContent = "Für diese E-Mail existiert noch keine Notiz.";
+    view.classList.add("note-markdown-empty");
+    return;
+  }
+  view.classList.remove("note-markdown-empty");
+  const checkboxCounter = { value: 0 };
+  const lines = source.split("\n");
+  let inCode = false;
+  let codeLines: string[] = [];
+  let codeLanguage = "";
+  const appendCode = () => {
+    const pre = document.createElement("pre");
+    pre.className = "note-markdown-code";
+    if (codeLanguage) pre.dataset.language = codeLanguage;
+    const code = document.createElement("code");
+    const content = codeLines.join("\n");
+    code.textContent = content;
+    // Checkbox-Indizes muessen auch ueber Codebloecke hinweg stabil bleiben.
+    checkboxCounter.value += (content.match(/[□☑]/g) || []).length;
+    pre.appendChild(code);
+    view.appendChild(pre);
+    codeLines = [];
+    codeLanguage = "";
+  };
+  for (const line of lines) {
+    const fence = line.match(/^```([a-zA-Z0-9_+-]*)\s*$/);
+    const slashFence = line.trim() === "/code";
+    if (inCode) {
+      if (slashFence || fence) { appendCode(); inCode = false; }
+      else codeLines.push(line);
+      continue;
+    }
+    if (slashFence || fence) {
+      inCode = true;
+      codeLanguage = fence?.[1] || "";
+      continue;
+    }
+    const row = document.createElement("div");
+    row.className = "note-markdown-line";
+    const heading = line.match(/^(#{1,3}) (.+)$/);
+    const quote = line.match(/^> ?(.*)$/);
+    const unordered = line.match(/^[-*] (.+)$/);
+    const ordered = line.match(/^(\d+)\. (.+)$/);
+    if (heading) {
+      row.classList.add("note-markdown-heading", `note-markdown-h${heading[1].length}`);
+      appendNoteMarkdown(row, heading[2], checkboxCounter);
+    } else if (/^\s*(?:---|___|\*\*\*)\s*$/.test(line)) {
+      row.classList.add("note-markdown-rule");
+      row.appendChild(document.createElement("hr"));
+    } else if (quote) {
+      row.classList.add("note-markdown-quote");
+      appendNoteMarkdown(row, quote[1], checkboxCounter);
+    } else if (unordered || ordered) {
+      row.classList.add("note-markdown-list");
+      const prefix = document.createElement("span");
+      prefix.className = "note-markdown-list-marker";
+      prefix.textContent = ordered ? `${ordered[1]}.` : "•";
+      row.appendChild(prefix);
+      appendNoteMarkdown(row, (ordered || unordered)![2] || unordered![1], checkboxCounter);
+    } else {
+      appendNoteMarkdown(row, line, checkboxCounter);
+    }
+    view.appendChild(row);
+  }
+  // Unvollstaendiger Codeblock bleibt sichtbar, statt Inhalt zu verlieren.
+  if (inCode) appendCode();
+}
+
+function showNoteMarkdownEditor(): void {
+  if (noteMarkdownEditing) return;
+  const editor = document.getElementById("note-content") as HTMLElement | null;
+  const view = document.getElementById("note-markdown-view");
+  if (!editor || !view) return;
+  noteMarkdownEditing = true;
+  view.hidden = true;
+  editor.hidden = false;
+  editor.focus();
+  const selection = window.getSelection();
+  if (!selection?.rangeCount || !editor.contains(selection.getRangeAt(0).commonAncestorContainer)) {
+    setNoteEditorCaret(editor, getEditorText("note-content").length);
+  }
+}
+
+function showNoteMarkdownView(): void {
+  const editor = document.getElementById("note-content");
+  const view = document.getElementById("note-markdown-view");
+  if (!editor || !view) return;
+  noteMarkdownEditing = false;
+  renderNoteMarkdownView();
+  editor.hidden = true;
+  view.hidden = false;
+}
+
+type NoteMarkdownMarker = "*" | "**" | "~~" | "++";
+
+function mnMarkdownDiag(stage: string, data: Record<string, unknown>): void {
+  // Keine Notizinhalte protokollieren; ausschliesslich Marker und Positionen.
+  try { mnPerfAppend(`[MN-MD] ${stage} ${JSON.stringify(data)}`); } catch { /* Diagnose optional */ }
+}
+
+function applyNoteMarkdownFormat(marker: NoteMarkdownMarker): void {
+  const editor = document.getElementById("note-content") as HTMLElement | null;
+  const selection = window.getSelection();
+  if (!editor || !selection || selection.rangeCount === 0 || selection.isCollapsed) {
+    mnMarkdownDiag("skip-selection", { marker, hasEditor: !!editor, collapsed: selection?.isCollapsed ?? null });
+    return;
+  }
+  const range = selection.getRangeAt(0);
+  if (!editor.contains(range.commonAncestorContainer)) {
+    mnMarkdownDiag("skip-outside", { marker });
+    return;
+  }
+  const selected = range.toString();
+  if (!selected || selected.includes("\n")) {
+    mnMarkdownDiag("skip-text", { marker, length: selected.length, multiline: selected.includes("\n") });
+    return;
+  }
+
+  // Die Editor-Hervorhebung kann den Text auf mehrere DOM-Textknoten
+  // verteilen. Deshalb Marker anhand der Textposition suchen, nicht nur
+  // innerhalb von startContainer/endContainer.
+  const walker = document.createTreeWalker(editor, NodeFilter.SHOW_TEXT);
+  const nodes: Text[] = [];
+  let current: Node | null;
+  while ((current = walker.nextNode())) nodes.push(current as Text);
+  const source = nodes.map(node => node.data).join("");
+  const prefix = document.createRange();
+  prefix.selectNodeContents(editor);
+  prefix.setEnd(range.startContainer, range.startOffset);
+  const start = prefix.toString().length;
+  const end = start + selected.length;
+  // Nicht auf Verdacht bearbeiten, falls der Browser Zeilenumbrueche anders
+  // als die DOM-Textknoten zaehlt.
+  if (source.slice(start, end) !== selected) {
+    mnMarkdownDiag("skip-offset", { marker, start, end, selectionLength: selected.length,
+      sourceLength: source.length, startNode: range.startContainer.nodeName,
+      endNode: range.endContainer.nodeName });
+    return;
+  }
+
+  // Verschachtelte Marker duerfen zwischen Auswahl und Zielmarker liegen,
+  // z. B. ++~~Text~~++: Ctrl+U entfernt nur die aeusseren ++.
+  // Nur direkt angrenzende Markerketten betrachten; explizit mitmarkierte
+  // Steuerzeichen bleiben weiterhin Teil der Auswahl.
+  const isMarkerChar = (ch: string): boolean => ch === "*" || ch === "~" || ch === "+";
+  let left = start;
+  while (left > 0 && isMarkerChar(source[left - 1])) left--;
+  let right = end;
+  while (right < source.length && isMarkerChar(source[right])) right++;
+  const before = source.slice(left, start);
+  const after = source.slice(end, right);
+
+  // Die Marker muessen korrekt ineinander verschachtelt sein. Dadurch wird
+  // weder eine andere Formatierung noch eine unpassende Zeichenfolge entfernt.
+  const tokens = (value: string): NoteMarkdownMarker[] | null => {
+    const result: NoteMarkdownMarker[] = [];
+    for (let i = 0; i < value.length;) {
+      const token: NoteMarkdownMarker | null =
+        value.startsWith("**", i) ? "**" :
+        value.startsWith("~~", i) ? "~~" :
+        value.startsWith("++", i) ? "++" :
+        value[i] === "*" ? "*" : null;
+      if (!token) return null;
+      result.push(token);
+      i += token.length;
+    }
+    return result;
+  };
+  const opening = tokens(before);
+  // Schliessende Marker anhand der Oeffnungsmarker spiegeln.
+  // *** ist mehrdeutig: unabhaengiges Tokenisieren beider Seiten
+  // zerlegt es sonst unterschiedlich und verhindert das Toggle.
+  const closing = opening ? [...opening].reverse() : null;
+  const nested = closing !== null && after === closing.join("");
+  const targetIndex = nested && opening ? opening.indexOf(marker) : -1;
+  const wrapped = targetIndex >= 0;
+  mnMarkdownDiag("toggle", { marker, start, end, selectedLength: selected.length,
+    startNode: range.startContainer.nodeName, endNode: range.endContainer.nodeName,
+    startOffset: range.startOffset, endOffset: range.endOffset,
+    before, after, opening, closing, nested, targetIndex,
+    decision: wrapped ? "REMOVE" : "ADD" });
+  const from = wrapped ? left : start;
+  const to = wrapped ? right : end;
+  let replacement: string;
+  let innerStart: number;
+  if (wrapped && opening && closing) {
+    const keepOpening = opening.filter((_, index) => index !== targetIndex).join("");
+    const keepClosing = closing.filter((_, index) => index !== closing.length - 1 - targetIndex).join("");
+    replacement = keepOpening + selected + keepClosing;
+    innerStart = keepOpening.length;
+  } else {
+    replacement = marker + selected + marker;
+    innerStart = marker.length;
+  }
+
+  const boundary = (offset: number): { node: Text; offset: number } | null => {
+    let remaining = offset;
+    for (const node of nodes) {
+      if (remaining <= node.length) return { node, offset: remaining };
+      remaining -= node.length;
+    }
+    return null;
+  };
+  const first = boundary(from);
+  const last = boundary(to);
+  if (!first || !last) {
+    mnMarkdownDiag("skip-boundary", { marker, from, to, sourceLength: source.length });
+    return;
+  }
+  const editRange = document.createRange();
+  editRange.setStart(first.node, first.offset);
+  editRange.setEnd(last.node, last.offset);
+  editRange.deleteContents();
+  const inserted = document.createTextNode(replacement);
+  editRange.insertNode(inserted);
+  const restored = document.createRange();
+  restored.setStart(inserted, innerStart);
+  restored.setEnd(inserted, innerStart + selected.length);
+  selection.removeAllRanges();
+  selection.addRange(restored);
+  mnMarkdownDiag("applied", { marker, decision: wrapped ? "REMOVE" : "ADD",
+    replacementLength: replacement.length, selectionLength: selected.length });
+  scheduleAutosave();
+}
+
+// Die Toolbar verwendet dieselbe Toggle-Funktion wie die Tastatur.
+// Keine Eingriffe in den Editor waehrend des Tippens.
+function setupNoteFormatToolbar(editor: HTMLElement): void {
+  const toolbar = document.getElementById("note-format-toolbar") as HTMLElement | null;
+  if (!toolbar) return;
+  // Die Leiste wird an body gehaengt, damit overflow der Editor-Huelle
+  // weder die Leiste noch das H-Menue abschneiden kann.
+  document.body.appendChild(toolbar);
+  const headingToggle = document.getElementById("note-format-heading-toggle") as HTMLButtonElement | null;
+  const headingMenu = document.getElementById("note-format-heading-menu") as HTMLElement | null;
+  const closeHeading = (): void => {
+    if (headingMenu) headingMenu.hidden = true;
+    if (headingToggle) headingToggle.setAttribute("aria-expanded", "false");
+  };
+  const update = (): void => {
+    const selection = window.getSelection();
+    if (!noteMarkdownEditing || !selection || selection.isCollapsed || selection.rangeCount === 0 ||
+        !editor.contains(selection.getRangeAt(0).commonAncestorContainer) ||
+        !selection.toString().trim()) {
+      toolbar.hidden = true;
+      closeHeading();
+      return;
+    }
+    const range = selection.getRangeAt(0);
+    const rect = range.getBoundingClientRect();
+    if (!rect.width && !rect.height) { toolbar.hidden = true; closeHeading(); return; }
+    toolbar.hidden = false;
+    // Viewport statt Editorgrenzen; niemals die Auswahl ueberlagern.
+    const gap = 7;
+    // Die Taskpane-Breite begrenzt die Leiste, nicht die Editor-Breite.
+    // Flex-Wrap darf bei schmaler Taskpane eine zweite Zeile erzeugen.
+    const viewportWidth = document.documentElement.clientWidth;
+    const viewportHeight = document.documentElement.clientHeight;
+    const width = toolbar.getBoundingClientRect().width;
+    const height = toolbar.getBoundingClientRect().height;
+    const left = Math.max(6, Math.min(viewportWidth - width - 6, rect.left));
+    const above = rect.top - height - gap;
+    const below = rect.bottom + gap;
+    const top = above >= 6 ? above : below + height <= viewportHeight - 6 ? below
+      : Math.max(6, Math.min(viewportHeight - height - 6, below));
+    toolbar.style.left = `${left}px`;
+    toolbar.style.top = `${top}px`;
+  };
+  document.addEventListener("selectionchange", () => window.requestAnimationFrame(update));
+  window.addEventListener("resize", update);
+  window.addEventListener("scroll", update, true);
+  editor.addEventListener("keyup", update);
+  editor.addEventListener("mouseup", update);
+  editor.addEventListener("blur", () => {
+    // Ein Klick auf die Leiste darf die Auswahl nicht verstecken.
+    window.requestAnimationFrame(update);
+  });
+  // Verhindert, dass Button-Mousedown die Auswahl im Editor aufhebt.
+  toolbar.addEventListener("mousedown", (event) => event.preventDefault());
+  headingToggle?.addEventListener("click", (event) => {
+    event.stopPropagation();
+    if (!headingMenu) return;
+    headingMenu.hidden = !headingMenu.hidden;
+    headingToggle.setAttribute("aria-expanded", String(!headingMenu.hidden));
+  });
+  toolbar.addEventListener("click", (event) => {
+    const button = (event.target as Element).closest("button") as HTMLButtonElement | null;
+    if (!button || button === headingToggle) return;
+    const marker = button.dataset.mdFormat as NoteMarkdownMarker | undefined;
+    if (marker) applyNoteMarkdownFormat(marker);
+    else if (button.dataset.mdLink) openNoteMarkdownLinkDialog(editor);
+    else if (button.dataset.mdCode) applyNoteMarkdownInlineCode();
+    else if (button.dataset.mdBlock) applyNoteMarkdownBlock(button.dataset.mdBlock);
+    closeHeading();
+    update();
+  });
+  document.addEventListener("pointerdown", (event) => {
+    if (!toolbar.contains(event.target as Node)) closeHeading();
+  });
+}
+
+// Link-Dialog: Auswahl vor dem Fokuswechsel sichern; der Editor bleibt
+// sichtbar, bis der Dialog geschlossen wird. Keine Inhalte in Diagnose-Logs.
+function openNoteMarkdownLinkDialog(editor: HTMLElement): void {
+  const selection = window.getSelection();
+  if (!noteMarkdownEditing || !selection || selection.isCollapsed || !selection.rangeCount) return;
+  const original = selection.getRangeAt(0);
+  if (!editor.contains(original.commonAncestorContainer)) return;
+  const chosen = original.toString();
+  if (!chosen || chosen.includes("\n") || chosen.includes("[") || chosen.includes("]")) return;
+  if (document.getElementById("note-md-link-dialog")) return;
+  const savedRange = original.cloneRange();
+  noteMarkdownLinkDialogOpen = true;
+  const backdrop = document.createElement("div");
+  backdrop.id = "note-md-link-dialog";
+  backdrop.className = "note-md-link-backdrop";
+  const panel = document.createElement("div");
+  panel.className = "note-md-link-panel";
+  panel.setAttribute("role", "dialog");
+  panel.setAttribute("aria-modal", "true");
+  panel.setAttribute("aria-label", "Link einfügen");
+  const heading = document.createElement("div");
+  heading.className = "note-md-link-title";
+  heading.textContent = "Link einfügen";
+  const label = document.createElement("label");
+  label.textContent = "Adresse (https://, http:// oder mailto:)";
+  const input = document.createElement("input");
+  input.type = "url";
+  input.placeholder = "https://";
+  input.setAttribute("aria-label", "Linkadresse");
+  const error = document.createElement("div");
+  error.className = "note-md-link-error";
+  error.setAttribute("role", "alert");
+  const actions = document.createElement("div");
+  actions.className = "note-md-link-actions";
+  const cancel = document.createElement("button");
+  cancel.type = "button";
+  cancel.textContent = "Abbrechen";
+  const confirm = document.createElement("button");
+  confirm.type = "button";
+  confirm.textContent = "Einfügen";
+  const close = (): void => {
+    backdrop.remove();
+    noteMarkdownLinkDialogOpen = false;
+    editor.focus();
+    const current = window.getSelection();
+    current?.removeAllRanges();
+    current?.addRange(savedRange);
+  };
+  cancel.addEventListener("click", close);
+  backdrop.addEventListener("click", (event) => { if (event.target === backdrop) close(); });
+  backdrop.addEventListener("keydown", (event) => {
+    if (event.key === "Escape") { event.preventDefault(); close(); }
+    if (event.key === "Enter") { event.preventDefault(); confirm.click(); }
+  });
+  confirm.addEventListener("click", () => {
+    const href = mnSafeNoteLinkUrl(input.value.trim());
+    if (!href || /[()\s]/.test(input.value.trim())) {
+      error.textContent = "Bitte eine gültige URL ohne Leerzeichen oder Klammern eingeben.";
+      input.focus();
+      return;
+    }
+    // Vor einer Änderung prüfen, ob die Auswahl noch im Editor existiert.
+    if (!editor.contains(savedRange.commonAncestorContainer) || savedRange.toString() !== chosen) {
+      error.textContent = "Die Textauswahl hat sich geändert. Bitte erneut markieren.";
+      return;
+    }
+    const replacement = `[${chosen}](${href})`;
+    savedRange.deleteContents();
+    const inserted = document.createTextNode(replacement);
+    savedRange.insertNode(inserted);
+    backdrop.remove();
+    noteMarkdownLinkDialogOpen = false;
+    editor.focus();
+    const restored = document.createRange();
+    restored.setStart(inserted, 1);
+    restored.setEnd(inserted, 1 + chosen.length);
+    const current = window.getSelection();
+    current?.removeAllRanges();
+    current?.addRange(restored);
+    scheduleAutosave();
+  });
+  label.appendChild(input);
+  actions.append(cancel, confirm);
+  panel.append(heading, label, error, actions);
+  backdrop.appendChild(panel);
+  document.body.appendChild(backdrop);
+  input.focus();
+}
+
+// Blockformatierungen arbeiten auf der gesamten Zeile der Auswahl.
+// Bewusst nur bei einer Auswahl innerhalb eines Textknotens: keine riskante
+// DOM-Neukonstruktion bei Highlight-Spans, Checkboxen oder mehreren Zeilen.
+function applyNoteMarkdownBlock(kind: string): void {
+  const editor = document.getElementById("note-content") as HTMLElement | null;
+  const selection = window.getSelection();
+  if (!editor || !selection || selection.isCollapsed || !selection.rangeCount) return;
+  const range = selection.getRangeAt(0);
+  if (!editor.contains(range.commonAncestorContainer) ||
+      range.startContainer !== range.endContainer ||
+      range.startContainer.nodeType !== Node.TEXT_NODE) {
+    mnMarkdownDiag("block-skip-range", { kind });
+    return;
+  }
+  const node = range.startContainer as Text;
+  const original = node.data;
+  const start = range.startOffset;
+  const end = range.endOffset;
+  const lineStart = original.lastIndexOf("\n", Math.max(0, start - 1)) + 1;
+  const nextNewline = original.indexOf("\n", end);
+  const lineEnd = nextNewline < 0 ? original.length : nextNewline;
+  const line = original.slice(lineStart, lineEnd);
+  // Keine mehrzeiligen Selektionen in diesem ersten, konservativen Schritt.
+  if (original.slice(start, end).includes("\n")) {
+    mnMarkdownDiag("block-skip-multiline", { kind });
+    return;
+  }
+  const knownPrefix = /^(?:#{1,3} |[-*] |\d+\. |> ?)/;
+  let replacement = line;
+  if (kind === "h1" || kind === "h2" || kind === "h3") {
+    const prefix = "#".repeat(Number(kind[1])) + " ";
+    replacement = line.startsWith(prefix) ? line.slice(prefix.length)
+      : prefix + line.replace(knownPrefix, "");
+  } else if (kind === "ul") {
+    replacement = /^[-*] /.test(line) ? line.replace(/^[-*] /, "")
+      : "- " + line.replace(/^(?:\d+\. |> ?)/, "");
+  } else if (kind === "ol") {
+    replacement = /^\d+\. /.test(line) ? line.replace(/^\d+\. /, "")
+      : "1. " + line.replace(/^(?:[-*] |> ?)/, "");
+  } else if (kind === "quote") {
+    replacement = /^> ?/.test(line) ? line.replace(/^> ?/, "") : "> " + line;
+  } else if (kind === "codeblock") {
+    // /code ist die bereits unterstuetzte MailNotes-Codeblock-Syntax.
+    replacement = `/code\n${line}\n/code`;
+  } else if (kind === "rule") {
+    replacement = `${line}\n---`;
+  } else return;
+  if (replacement === line) return;
+  const edit = document.createRange();
+  edit.setStart(node, lineStart);
+  edit.setEnd(node, lineEnd);
+  edit.deleteContents();
+  const inserted = document.createTextNode(replacement);
+  edit.insertNode(inserted);
+  // Auswahl auf den bisherigen Text innerhalb der neuen Zeile zuruecksetzen.
+  const relativeStart = start - lineStart;
+  const relativeEnd = end - lineStart;
+  const addedPrefix = replacement.endsWith(line) ? replacement.length - line.length :
+    replacement.includes(line) ? replacement.indexOf(line) : 0;
+  const restored = document.createRange();
+  restored.setStart(inserted, Math.min(replacement.length, addedPrefix + relativeStart));
+  restored.setEnd(inserted, Math.min(replacement.length, addedPrefix + relativeEnd));
+  selection.removeAllRanges();
+  selection.addRange(restored);
+  mnMarkdownDiag("block-applied", { kind, lineLength: line.length });
+  scheduleAutosave();
+}
+
+function applyNoteMarkdownInlineCode(): void {
+  const editor = document.getElementById("note-content") as HTMLElement | null;
+  const selection = window.getSelection();
+  if (!editor || !selection || selection.isCollapsed || !selection.rangeCount) return;
+  const range = selection.getRangeAt(0);
+  if (!editor.contains(range.commonAncestorContainer)) return;
+  const value = range.toString();
+  if (!value || value.includes("\n") || value.includes("`")) return;
+  // Inline-Code ist bewusst ein einfacher Wrapper; kein zweiter Markdown-Parser.
+  const before = range.cloneRange();
+  before.selectNodeContents(editor);
+  before.setEnd(range.startContainer, range.startOffset);
+  const start = before.toString().length;
+  const text = getEditorText("note-content");
+  const wrapped = text[start - 1] === "`" && text[start + value.length] === "`";
+  // Die vorhandenen Textknoten und ihre Highlights werden hier nicht umgebaut.
+  // Stattdessen denselben Bereich wie bei den anderen Markdown-Toggles ersetzen.
+  const walker = document.createTreeWalker(editor, NodeFilter.SHOW_TEXT);
+  const nodes: Text[] = [];
+  let node: Node | null;
+  while ((node = walker.nextNode())) nodes.push(node as Text);
+  const source = nodes.map(item => item.data).join("");
+  if (source.slice(start, start + value.length) !== value) return;
+  const locate = (offset: number): { node: Text; offset: number } | null => {
+    for (const item of nodes) {
+      if (offset <= item.length) return { node: item, offset };
+      offset -= item.length;
+    }
+    return null;
+  };
+  const from = locate(start - (wrapped ? 1 : 0));
+  const to = locate(start + value.length + (wrapped ? 1 : 0));
+  if (!from || !to) return;
+  const replacement = wrapped ? value : `\`${value}\``;
+  const edit = document.createRange();
+  edit.setStart(from.node, from.offset);
+  edit.setEnd(to.node, to.offset);
+  edit.deleteContents();
+  const inserted = document.createTextNode(replacement);
+  edit.insertNode(inserted);
+  const restored = document.createRange();
+  const shift = wrapped ? 0 : 1;
+  restored.setStart(inserted, shift);
+  restored.setEnd(inserted, shift + value.length);
+  selection.removeAllRanges();
+  selection.addRange(restored);
+  scheduleAutosave();
+}
+
 function setupButtons() {
   setupInfoPanel();
   setupDatabasePathButton();
@@ -760,6 +1483,8 @@ function setupButtons() {
 
   const noteContent =
     document.getElementById("note-content") as HTMLElement;
+
+  noteContent?.addEventListener("paste", (event) => pasteNoteImage(event, noteContent));
 
   const btnAddLink =
     document.getElementById("btn-add-link");
@@ -795,6 +1520,34 @@ function setupButtons() {
     document.querySelector(".search-card");
 
   if (noteContent) {
+    setupNoteFormatToolbar(noteContent);
+    const markdownView = document.getElementById("note-markdown-view");
+    if (markdownView) {
+      markdownView.addEventListener("paste", (event) => pasteNoteImage(event, noteContent));
+      markdownView.addEventListener("click", (event) => {
+        if (event.target instanceof Element && event.target.closest(".note-markdown-checkbox")) return;
+        if (event.target instanceof Element && event.target.closest("a.note-markdown-link")) return;
+        showNoteMarkdownEditor();
+      });
+      markdownView.addEventListener("dblclick", (event) => {
+        const checkbox = event.target instanceof Element
+          ? event.target.closest(".note-markdown-checkbox") as HTMLElement | null : null;
+        if (!checkbox) return;
+        event.preventDefault();
+        const ordinal = Number(checkbox.dataset.checkboxIndex);
+        const source = getEditorText("note-content");
+        let found = -1;
+        const updated = source.replace(/[□☑]/g, (character) => {
+          found++;
+          return found === ordinal ? (character === "□" ? "☑" : "□") : character;
+        });
+        if (updated !== source) {
+          setEditorText("note-content", updated);
+          scheduleAutosave();
+        }
+      });
+    }
+    showNoteMarkdownView();
     let autocompleteTimer: number | undefined;
     let finalizePersonOnInput = false;
 
@@ -807,7 +1560,8 @@ function setupButtons() {
       autocompleteTimer = window.setTimeout(() => {
         autocompleteTimer = undefined;
         mnAutocompleteDiag("timer-fired");
-        void updateNoteAutocomplete(noteContent);
+        const started = performance.now();
+        void updateNoteAutocomplete(noteContent).finally(() => mnPerfLog("autocomplete async", performance.now() - started));
       }, 60);
     };
 
@@ -845,7 +1599,7 @@ function setupButtons() {
       }
     });
 
-    noteContent.oninput = () => {
+    noteContent.oninput = () => mnPerfMeasure("input handler", () => {
       mnAutocompleteDiag("input");
       // Im contenteditable sind innerText/DOM-Selection deutlich teurer als
       // textarea.value/selectionStart. Beides deshalb aus dem Tastatur-Hotpath
@@ -857,10 +1611,10 @@ function setupButtons() {
       // Nur ein ausdruecklicher neuer Marker beendet den vorherigen Namen.
       if (finalizePersonOnInput) {
         finalizePersonOnInput = false;
-        syncNotePersonHighlights(noteContent);
+        mnPerfMeasure("input person highlights", () => syncNotePersonHighlights(noteContent));
         void refreshCurrentNotePersons();
       }
-    };
+    });
 
     // Outlook für Windows verwendet TAB selbst zur Fokusnavigation.
     // Deshalb behandeln wir TAB zusätzlich in der Capture-Phase, bevor der
@@ -877,6 +1631,25 @@ function setupButtons() {
     );
 
     noteContent.onkeydown = (event) => {
+      if (event.ctrlKey && !event.metaKey && !event.altKey) {
+        // Ctrl+K darf in WebKit keine markierte Notiz loeschen.
+        if (!event.shiftKey && event.key.toLowerCase() === "k") {
+          event.preventDefault();
+          openNoteMarkdownLinkDialog(noteContent);
+          return;
+        }
+        const key = event.key.toLowerCase();
+        const marker: NoteMarkdownMarker | null =
+          !event.shiftKey && key === "b" ? "**" :
+          !event.shiftKey && key === "i" ? "*" :
+          !event.shiftKey && key === "u" ? "++" :
+          event.shiftKey && key === "x" ? "~~" : null;
+        if (marker) {
+          event.preventDefault();
+          applyNoteMarkdownFormat(marker);
+          return;
+        }
+      }
       handleNoteAutocompleteKeyDown(noteContent, event);
     };
     noteContent.addEventListener("focus", () => mnAutocompleteDiag("focus"));
@@ -966,7 +1739,8 @@ function setupButtons() {
       }
     };
 
-    noteContent.onblur = () => {
+    const finishNoteEditing = () => {
+      if (!noteMarkdownEditing || noteMarkdownLinkDialogOpen) return;
       mnAutocompleteDiag("blur");
       if (autocompleteTimer !== undefined) {
         window.clearTimeout(autocompleteTimer);
@@ -978,7 +1752,18 @@ function setupButtons() {
       void refreshCurrentNotePersons();
       window.setTimeout(closeNoteAutocomplete, 120);
       void requestAutosave(true);
+      showNoteMarkdownView();
     };
+    noteContent.addEventListener("blur", finishNoteEditing);
+    const noteEditorWrap = noteContent.closest(".note-editor-wrap");
+    // Die schwebende Formatierungsleiste hängt direkt unter document.body.
+    const noteFormatToolbar = document.getElementById("note-format-toolbar");
+    document.addEventListener("pointerdown", (event) => {
+      const target = event.target;
+      if (!(target instanceof Node) || noteEditorWrap?.contains(target) ||
+          noteFormatToolbar?.contains(target)) return;
+      finishNoteEditing();
+    }, true);
   }
 
   if (btnAddLink) {
@@ -1209,6 +1994,7 @@ async function deleteCurrentNote(): Promise<void> {
       throw new Error("Agent returned HTTP " + response.status);
     }
 
+    unsavedImageDrafts.delete(identity.messageId);
     invalidateNoteAutocompleteCache();
 
     // Den Zustand nach dem DELETE aus der Datenbank neu einlesen, statt
@@ -1241,56 +2027,60 @@ async function refreshStatisticsCounts(): Promise<void> {
 }
 
 // Temporäre Diagnose: keine Namen, Notizinhalte oder Suchtexte protokollieren.
-const MN_AUTOCOMPLETE_DIAG = true;
 let mnAutocompleteDiagStart = Date.now();
 const mnAutocompleteDiagLines: string[] = [];
-const MN_AUTOCOMPLETE_DIAG_MAX_LINES = 100;
+const MN_AUTOCOMPLETE_DIAG_MAX_LINES = 250;
 
-// Reine Anzeige der vorhandenen Diagnose; keine Eingriffe in Editor oder Autocomplete.
-function ensureMnAutocompleteDiagPanel(): void {
-  if (!document.body || document.getElementById("mn-auto-diag-toggle")) return;
+// Performance-Ereignisse in der vorhandenen Diagnose sammeln. Anzeige nur
+// zeitversetzt aktualisieren, damit Messungen den Editor nicht ausbremsen.
+let mnPerfPanelRefreshTimer: number | undefined;
+function mnPerfAppend(message: string): void {
+  if (!diagnosticsEnabled) return;
+  const line = `${new Date().toLocaleTimeString()} ${message}`;
+  console.warn(line);
+  mnAutocompleteDiagLines.push(line);
+  if (mnAutocompleteDiagLines.length > MN_AUTOCOMPLETE_DIAG_MAX_LINES) {
+    mnAutocompleteDiagLines.shift();
+  }
+  if (mnPerfPanelRefreshTimer !== undefined) return;
+  mnPerfPanelRefreshTimer = window.setTimeout(() => {
+    mnPerfPanelRefreshTimer = undefined;
+    try {
+      const output = document.getElementById("mn-auto-diag-output");
+      if (output) output.textContent = mnAutocompleteDiagLines.join("\n");
+    } catch { /* Diagnose darf Editor nicht beeinflussen. */ }
+  }, 250);
+}
 
-  const toggle = document.createElement("button");
-  toggle.id = "mn-auto-diag-toggle";
-  toggle.type = "button";
-  toggle.textContent = "🔍 Diagnose";
-  toggle.title = "Autocomplete-Diagnose ein-/ausblenden";
-  toggle.style.cssText = "position:fixed;right:10px;bottom:10px;z-index:2147483646;" +
-    "padding:6px 10px;border:1px solid #888;border-radius:6px;background:#fff;color:#222;cursor:pointer;";
 
-  const panel = document.createElement("section");
-  panel.id = "mn-auto-diag-panel";
-  panel.hidden = true;
-  panel.style.cssText = "position:fixed;right:10px;bottom:46px;width:min(540px,calc(100vw - 20px));" +
-    "height:300px;z-index:2147483646;background:#fff;color:#222;border:1px solid #888;" +
-    "box-shadow:0 3px 12px #0004;padding:8px;box-sizing:border-box;display:flex;flex-direction:column;gap:6px;";
-  // display:flex per Inline-Style darf [hidden] nicht überschreiben.
-  panel.style.display = "none";
+async function initializeDiagnostics(): Promise<void> {
+  try {
+    const response = await fetch(AgentUrl + "/version");
+    if (!response.ok || (await response.json()).debugEnabled !== true) return;
+  } catch {
+    return;
+  }
+
+  const panel = document.getElementById("mailnotes-diagnostics");
+  const editor = document.getElementById("note-content");
+  if (!panel || !editor) return;
+  diagnosticsEnabled = true;
 
   const controls = document.createElement("div");
-  controls.style.cssText = "display:flex;align-items:center;gap:8px;";
-  const title = document.createElement("strong");
-  title.textContent = "MN-AutoDiag (letzte 100 Ereignisse)";
-  title.style.flex = "1";
   const copy = document.createElement("button");
   copy.type = "button";
   copy.textContent = "Protokoll kopieren";
   const clear = document.createElement("button");
   clear.type = "button";
   clear.textContent = "Leeren";
-  controls.append(title, copy, clear);
+  controls.append(copy, clear);
 
   const output = document.createElement("pre");
   output.id = "mn-auto-diag-output";
-  output.style.cssText = "margin:0;flex:1;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;" +
+  output.style.cssText = "margin:0;max-height:300px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;" +
     "font:11px/1.4 monospace;user-select:text;";
   output.textContent = mnAutocompleteDiagLines.join("\n");
 
-  toggle.addEventListener("click", () => {
-    panel.hidden = !panel.hidden;
-    panel.style.display = panel.hidden ? "none" : "flex";
-    if (!panel.hidden) output.scrollTop = output.scrollHeight;
-  });
   copy.addEventListener("click", async () => {
     const value = mnAutocompleteDiagLines.join("\n");
     try {
@@ -1307,11 +2097,12 @@ function ensureMnAutocompleteDiagPanel(): void {
     output.textContent = "";
   });
   panel.append(controls, output);
-  document.body.append(panel, toggle);
+  panel.hidden = false;
+  mnPerfInstall(editor);
 }
 
 function mnAutocompleteDiag(event: string, details: Record<string, unknown> = {}): void {
-  if (!MN_AUTOCOMPLETE_DIAG) return;
+  if (!diagnosticsEnabled) return;
   // Einzeltasten nicht im Klartext protokollieren; nur Steuertasten bleiben sichtbar.
   const safeDetails = { ...details };
   if (typeof safeDetails.key === "string" && safeDetails.key.length === 1) {
@@ -1325,7 +2116,6 @@ function mnAutocompleteDiag(event: string, details: Record<string, unknown> = {}
     mnAutocompleteDiagLines.shift();
   }
   try {
-    ensureMnAutocompleteDiagPanel();
     const output = document.getElementById("mn-auto-diag-output");
     if (output) {
       output.textContent = mnAutocompleteDiagLines.join("\n");
@@ -1496,8 +2286,10 @@ type NotePersonMatch = {
   name: string;
 };
 
+const PERSON_NAME_LETTER = new RegExp("^\\p{L}$", "u");
+
 function isPersonNameLetter(ch: string): boolean {
-  return /^\p{L}$/u.test(ch);
+  return PERSON_NAME_LETTER.test(ch);
 }
 
 function findNotePersons(text: string): NotePersonMatch[] {
@@ -2775,7 +3567,8 @@ function clearSearchResults(): void {
     results.innerHTML = "";
     results.hidden = true;
   }
-  setText("search-status", "");
+  const status = document.getElementById("search-status");
+  if (status) status.textContent = "";
 }
 
 async function searchNotes(
@@ -2818,6 +3611,17 @@ async function searchNotes(
       setText("search-status", "Suche nicht verfügbar.");
     }
   }
+}
+
+function readableSearchSnippet(value: string): string {
+  // FTS markiert Treffer mit eckigen Klammern. Gekürzte Bildreferenzen
+  // müssen ebenfalls vollständig aus der Vorschau verschwinden.
+  const text = value.replace(/[\[\]]/g, "")
+    .replace(/![^()\n]*\(mailnotes-image:[^)]*(?:\)|$)/g, " 🖼 Bild ")
+    .replace(/([^()\n]+)\((?:https?:\/\/|mailto:)[^)]*\)/g, "$1");
+  const output = document.createElement("span");
+  appendNoteMarkdown(output, text, { value: 0 });
+  return (output.textContent || "").replace(/\s+/g, " ").trim();
 }
 
 function renderSearchResults(items: SearchResultItem[], singularLabel: string = "Treffer"): void {
@@ -2871,7 +3675,7 @@ function renderSearchResults(items: SearchResultItem[], singularLabel: string = 
 
       const snippet = document.createElement("span");
       snippet.className = "search-result-snippet";
-      snippet.textContent = item.snippet.replace(/[\[\]]/g, "");
+      snippet.textContent = readableSearchSnippet(item.snippet);
       noteRow.appendChild(snippet);
       button.appendChild(noteRow);
     }
@@ -2961,6 +3765,76 @@ function showMailInformation() {
   );
 }
 
+async function supportsNoteImages(): Promise<boolean> {
+  try {
+    const response = await fetch(AgentUrl + "/version");
+    return response.ok && (await response.json()).capabilities?.noteImages === true;
+  } catch {
+    return false;
+  }
+}
+
+function pasteNoteImage(event: ClipboardEvent, editor: HTMLElement): void {
+  const state = noteImageState;
+  if (!state || autosaveSuppressed) return;
+
+  const clipboard = event.clipboardData;
+  if (!clipboard) return;
+
+  const isSupported = (type: string) => type === "image/png" || type === "image/jpeg";
+  const image = Array.from(clipboard.files).find((file) => isSupported(file.type)) ??
+    Array.from(clipboard.items ?? []).find((item) => item.kind === "file" && isSupported(item.type))?.getAsFile();
+  if (!image) {
+    if (!clipboard.getData("text/plain")) {
+      setAutosaveStatus("Outlook hat kein PNG oder JPEG aus der Zwischenablage übergeben.");
+    }
+    return;
+  }
+
+  event.preventDefault();
+  if (!noteMarkdownEditing) showNoteMarkdownEditor();
+  const selection = window.getSelection();
+  const selectedRange = selection?.rangeCount ? selection.getRangeAt(0) : null;
+  const range = selectedRange && editor.contains(selectedRange.commonAncestorContainer)
+    ? selectedRange.cloneRange()
+    : document.createRange();
+  if (!editor.contains(range.commonAncestorContainer)) {
+    range.selectNodeContents(editor);
+    range.collapse(false);
+  }
+
+  if (image.size === 0 || image.size > NOTE_IMAGE_LIMIT) {
+    setAutosaveStatus("Das Bild muss zwischen 1 Byte und 5 MiB groß sein.");
+    return;
+  }
+
+  const source = getEditorText("note-content");
+  const reader = new FileReader();
+  reader.onerror = () => {
+    if (state === noteImageState) setAutosaveStatus("Das Bild konnte nicht gelesen werden.");
+  };
+  reader.onload = () => {
+    if (state !== noteImageState || autosaveSuppressed || !noteMarkdownEditing) return;
+    if (getEditorText("note-content") !== source) {
+      setAutosaveStatus("Die Notiz wurde geändert. Bitte das Bild erneut einfügen.");
+      return;
+    }
+
+    const imageId = crypto.randomUUID();
+    const dataBase64 = String(reader.result).split(",", 2)[1];
+    state.uploads.set(imageId, { imageId, mediaType: image.type, dataBase64 });
+    const reference = document.createTextNode("![Bild](mailnotes-image:" + imageId + ")");
+    range.deleteContents();
+    range.insertNode(reference);
+    range.setStartAfter(reference);
+    range.collapse(true);
+    selection?.removeAllRanges();
+    selection?.addRange(range);
+    editor.dispatchEvent(new Event("input", { bubbles: true }));
+  };
+  reader.readAsDataURL(image);
+}
+
 async function loadNote(
   expectedSequence: number = itemChangeSequence
 ) {
@@ -2997,8 +3871,10 @@ async function loadNote(
   }
 
   try {
-    const note =
-      await getNote(messageId);
+    const [note, imageCapability] = await Promise.all([
+      getNote(messageId),
+      supportsNoteImages()
+    ]);
 
     if (expectedSequence !== itemChangeSequence) {
       log(
@@ -3054,6 +3930,12 @@ async function loadNote(
       }
     }
 
+    if (expectedSequence !== itemChangeSequence) return;
+
+    const draft = unsavedImageDrafts.get(messageId);
+    noteImageState = draft?.imageState ?? (imageCapability && Number.isInteger(note.revision)
+      ? { revision: note.revision, uploads: new Map(), conflict: false }
+      : null);
     currentNoteExists = Boolean(note.found);
     currentNoteIsFavorite = Boolean(note.isFavorite);
     updateFavoriteButton();
@@ -3090,6 +3972,13 @@ async function loadNote(
     autosaveCompletedRevision = autosaveRevision;
     autosaveSuppressed = false;
     setAutosaveStatus("");
+
+    if (draft) {
+      setEditorText("note-content", draft.content);
+      setEditorText("note-links", draft.links);
+      autosaveRevision++;
+      setAutosaveStatus(noteImageState?.conflict ? NOTE_CONFLICT_STATUS : "Entwurf nicht gespeichert");
+    }
 
     await renderLinks(expectedSequence);
 
@@ -3147,6 +4036,7 @@ type NoteSaveSnapshot = CurrentMailIdentity & {
   links: string;
   sequence: number;
   revision: number;
+  imageState: NoteImageState | null;
 };
 
 function cancelPendingAutosave(): void {
@@ -3166,11 +4056,12 @@ function scheduleAutosave(): void {
     return;
   }
 
+  const mnPerfStarted = performance.now();
   autosaveRevision++;
   // Snapshot erst beim tatsächlichen Speichern erzeugen. Insbesondere
   // getEditorText() -> innerText darf bei contenteditable nicht bei jedem
   // Tastendruck synchron einen Layout-/DOM-Lauf erzwingen.
-  setAutosaveStatus("Nicht gespeichert");
+  setAutosaveStatus(noteImageState?.conflict ? NOTE_CONFLICT_STATUS : "Nicht gespeichert");
 
   if (autosaveTimer !== undefined) {
     window.clearTimeout(autosaveTimer);
@@ -3178,8 +4069,10 @@ function scheduleAutosave(): void {
 
   autosaveTimer = window.setTimeout(() => {
     autosaveTimer = undefined;
-    void requestAutosave(false);
+    const started = performance.now();
+    void requestAutosave(false).finally(() => mnPerfLog("autosave total async", performance.now() - started));
   }, AUTOSAVE_DELAY_MS);
+  mnPerfLog("scheduleAutosave synchronous", performance.now() - mnPerfStarted);
 }
 
 async function requestAutosave(immediate: boolean): Promise<boolean> {
@@ -3189,7 +4082,7 @@ async function requestAutosave(immediate: boolean): Promise<boolean> {
 
   if (autosaveRevision > autosaveCompletedRevision &&
       autosavePendingSnapshot?.revision !== autosaveRevision) {
-    autosavePendingSnapshot = createNoteSaveSnapshot(autosaveRevision);
+    autosavePendingSnapshot = mnPerfMeasure("createNoteSaveSnapshot", () => createNoteSaveSnapshot(autosaveRevision));
   }
 
   if (autosaveRevision <= autosaveCompletedRevision) {
@@ -3235,13 +4128,22 @@ async function drainAutosave(): Promise<boolean> {
         return true;
       }
 
-      setAutosaveStatus("Speichert …");
+      if (snapshot.imageState?.conflict) {
+        setAutosaveStatus(NOTE_CONFLICT_STATUS);
+        return false;
+      }
+
+      mnPerfMeasure("autosave status", () => setAutosaveStatus("Speichert …"));
 
       try {
+        const saveStarted = performance.now();
         const result = await saveNoteSnapshot(snapshot);
+        mnPerfLog("saveNoteSnapshot async", performance.now() - saveStarted);
         autosaveCompletedRevision = revision;
+        unsavedImageDrafts.delete(snapshot.messageId);
 
         if (autosavePendingSnapshot?.revision === revision) {
+          if (autosaveRevision === revision) snapshot.imageState?.uploads.clear();
           autosavePendingSnapshot = null;
         }
 
@@ -3272,7 +4174,7 @@ async function drainAutosave(): Promise<boolean> {
         }
       } catch (error) {
         if (snapshot.sequence === itemChangeSequence) {
-          setAutosaveStatus("Speichern fehlgeschlagen");
+          setAutosaveStatus(error instanceof Error ? error.message : "Speichern fehlgeschlagen");
         }
 
         console.error(error);
@@ -3299,7 +4201,8 @@ function createNoteSaveSnapshot(revision: number): NoteSaveSnapshot | null {
     content: getEditorText("note-content"),
     links: getEditorText("note-links"),
     sequence: itemChangeSequence,
-    revision
+    revision,
+    imageState: noteImageState
   };
 }
 
@@ -3322,7 +4225,44 @@ function setAutosaveStatus(text: string): void {
   setText("autosave-status", text);
 }
 
+const NOTE_CONFLICT_STATUS = "Speicherkonflikt. Der lokale Entwurf bleibt erhalten.";
+
+async function saveNoteWithImages(snapshot: NoteSaveSnapshot, state: NoteImageState): Promise<any> {
+  const { imageState, sequence, revision, ...note } = snapshot;
+  const references = new Set<string>();
+  const pattern = new RegExp(NOTE_IMAGE_REFERENCE.source, "g");
+  let match: RegExpExecArray | null;
+  while ((match = pattern.exec(note.content))) references.add(match[2].toLowerCase());
+  const imageUploads = Array.from(state.uploads.values()).filter(({ imageId }) => references.has(imageId));
+  const body = JSON.stringify({ ...note, expectedRevision: state.revision, imageUploads });
+  if (new Blob([body]).size > NOTE_JSON_LIMIT) {
+    throw new Error("Die Notiz mit Bildern überschreitet das Speicherlimit von 24 MiB.");
+  }
+
+  const response = await fetch(AgentUrl + "/note", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body
+  });
+
+  if (response.status === 409) {
+    state.conflict = true;
+    throw new Error(NOTE_CONFLICT_STATUS);
+  }
+  if (!response.ok) throw new Error("Speichern fehlgeschlagen (HTTP " + response.status + ").");
+
+  const result = await response.json();
+  if (!result.saved || !Number.isInteger(result.revision)) {
+    throw new Error("Der Agent hat das Speichern nicht bestätigt.");
+  }
+  state.revision = result.revision;
+  for (const { imageId } of imageUploads) state.uploads.delete(imageId);
+  return result;
+}
+
 async function saveNoteSnapshot(snapshot: NoteSaveSnapshot): Promise<any> {
+  if (snapshot.imageState) return saveNoteWithImages(snapshot, snapshot.imageState);
+
   const body = new URLSearchParams();
 
   if (snapshot.mailNotesId) {
@@ -4055,11 +4995,6 @@ async function renderBacklinks(
               expectedSequence === itemChangeSequence &&
               getCurrentMailIdentity() === mailIdentity
             ) {
-              fileLog('OPEN_SUCCESS', {
-                mailNotesId: (resolved as any).mailNotesId || '',
-                resolvePath: (resolved as any).resolvePath || 'unknown',
-                candidateIndex: index
-              });
               setText(
                 "mail-link-status",
                 ""
@@ -5024,6 +5959,7 @@ function setEditorText(
     element.textContent = text;
     if (id === "note-content") {
       renderNotePersonHighlights(element);
+      if (!noteMarkdownEditing) renderNoteMarkdownView();
     }
   }
 }
