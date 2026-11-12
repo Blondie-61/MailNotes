@@ -954,10 +954,9 @@ function appendNoteMarkdown(parent: Node, text: string, checkboxCounter: { value
   flushPlain(text.length);
 }
 
-function renderNoteMarkdownView(): void {
+function renderNoteMarkdownView(source = getEditorText("note-content")): void {
   const view = document.getElementById("note-markdown-view");
   if (!view || noteMarkdownEditing) return;
-  const source = getEditorText("note-content");
   view.replaceChildren();
   if (!source) {
     view.textContent = "Für diese E-Mail existiert noch keine Notiz.";
@@ -1047,8 +1046,12 @@ function showNoteMarkdownView(): void {
   const editor = document.getElementById("note-content");
   const view = document.getElementById("note-markdown-view");
   if (!editor || !view) return;
+  // Den Klartext vor dem Ausblenden erfassen und normalisieren. Versteckte
+  // contenteditables liefern je nach WebView kein verlaessliches innerText.
+  const source = getEditorText("note-content");
+  renderNotePersonHighlights(editor, undefined, source);
   noteMarkdownEditing = false;
-  renderNoteMarkdownView();
+  renderNoteMarkdownView(source);
   editor.hidden = true;
   view.hidden = false;
 }
@@ -2347,8 +2350,9 @@ function findNotePersons(text: string): NotePersonMatch[] {
   return result;
 }
 
-function renderNotePersonHighlights(editor: HTMLElement, caretOffset?: number): void {
-  const text = getEditorText("note-content");
+function renderNotePersonHighlights(
+  editor: HTMLElement, caretOffset?: number, text = getEditorText("note-content")
+): void {
   const fragment = document.createDocumentFragment();
   const persons = findNotePersons(text);
   let lastIndex = 0;
@@ -5942,7 +5946,7 @@ function getEditorText(
     return element.value;
   }
 
-  return element.innerText ?? "";
+  return element.hidden ? (element.textContent ?? "") : (element.innerText ?? "");
 }
 
 function setEditorText(
@@ -5958,8 +5962,8 @@ function setEditorText(
   } else {
     element.textContent = text;
     if (id === "note-content") {
-      renderNotePersonHighlights(element);
-      if (!noteMarkdownEditing) renderNoteMarkdownView();
+      renderNotePersonHighlights(element, undefined, text);
+      if (!noteMarkdownEditing) renderNoteMarkdownView(text);
     }
   }
 }
