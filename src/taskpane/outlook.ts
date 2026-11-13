@@ -954,6 +954,41 @@ function appendNoteMarkdown(parent: Node, text: string, checkboxCounter: { value
   flushPlain(text.length);
 }
 
+function traceNoteMarkdownRender(view: HTMLElement, source: string): void {
+  if (!diagnosticsEnabled) return;
+
+  // Nur Fingerabdruecke und Struktur protokollieren, keine Notiztexte.
+  const fingerprint = (value: string): string => {
+    let hash = 2166136261;
+    for (let index = 0; index < value.length; index++) {
+      hash = Math.imul(hash ^ value.charCodeAt(index), 16777619);
+    }
+    return (hash >>> 0).toString(16);
+  };
+  const sequence = itemChangeSequence;
+  const sourceHash = fingerprint(source);
+  const report = (phase: string) => {
+    if (!diagnosticsEnabled || sequence !== itemChangeSequence ||
+        !view.isConnected || noteMarkdownEditing) return;
+    mnMarkdownDiag("render-check", {
+      phase,
+      sequence,
+      sourceHash,
+      sourceLength: source.length,
+      domHash: fingerprint(view.innerHTML),
+      textHash: fingerprint(view.textContent || ""),
+      textLength: view.textContent?.length ?? 0,
+      rows: view.children.length,
+      strong: view.querySelectorAll("strong").length,
+      italic: view.querySelectorAll("em").length,
+      images: view.querySelectorAll("img").length,
+      hidden: view.hidden
+    });
+  };
+  report("immediate");
+  window.requestAnimationFrame(() => report("frame"));
+}
+
 function renderNoteMarkdownView(source = getEditorText("note-content")): void {
   const view = document.getElementById("note-markdown-view");
   if (!view || noteMarkdownEditing) return;
@@ -1025,6 +1060,7 @@ function renderNoteMarkdownView(source = getEditorText("note-content")): void {
   }
   // Unvollstaendiger Codeblock bleibt sichtbar, statt Inhalt zu verlieren.
   if (inCode) appendCode();
+  traceNoteMarkdownRender(view, source);
 }
 
 function showNoteMarkdownEditor(): void {
