@@ -51,8 +51,8 @@
     },
     {
       "path": "taskpane.js",
-      "sha256": "8176a38de10088c9e580bf56e8224599eadbdd8b635b12b9deb1d0780c8c8ff9"
+      "sha256": "f193f03373b96603353d90159de9394e1c6a4c02fb7e44ef97d242a485d19c60"
     }
   ],
-  "buildId": "c1582f301882b52f30ba11fa849804b3e67cb8c280445d28067bbe507ba898ec"
+  "buildId": "632dce351ae14b240148fb72265dec1549b98d8072c03b796f3a5acfb6f875d6"
 }
