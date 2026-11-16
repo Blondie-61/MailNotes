@@ -108,6 +108,7 @@
             <div class="search-filter-row" role="group" aria-label="Suchfilter">
                 <button id="btn-favorites" class="favorites-filter-button" type="button" title="Favoriten anzeigen" aria-pressed="false">♥ <span id="favorites-count">0</span></button>
                 <button id="btn-tags" class="tags-filter-button" type="button" title="Tags auswählen" aria-pressed="false" aria-expanded="false"><span id="tags-filter-label">#</span> <span id="tags-count">0</span></button>
+                <button id="btn-due" class="due-filter-button" type="button" title="Fällige Wiedervorlagen anzeigen" aria-label="Fällige Wiedervorlagen anzeigen" aria-pressed="false" hidden>↺ <span id="due-count">0</span></button>
                 <button id="btn-persons" class="persons-filter-button" type="button" title="Personen auswählen" aria-pressed="false" aria-expanded="false"><span id="persons-filter-label">@</span> <span id="persons-count">0</span></button>
             </div>
             <div id="tag-filter-panel" class="tag-filter-panel" hidden></div>
@@ -174,10 +175,16 @@
                             <path d="M9 3h6l1 2h4v2H4V5h4l1-2Zm-2 6h10l-.7 11H7.7L7 9Zm3 2v7m4-7v7" />
                         </svg>
                     </button>
+                    <button id="btn-note-reminder" class="note-workflow-button" type="button" title="Wiedervorlage setzen" aria-label="Wiedervorlage setzen" hidden>↺</button>
+                    <button id="btn-note-completed" class="note-workflow-button" type="button" title="Als erledigt markieren" aria-label="Als erledigt markieren" aria-pressed="false" hidden>✓</button>
                     <button id="btn-note-favorite" class="note-favorite-button" type="button" title="Als Favorit markieren" aria-label="Als Favorit markieren" aria-pressed="false" disabled>♡</button>
                 </div>
             </div>
 
+            <div id="note-workflow-status" class="note-workflow-status" hidden>
+                <button id="note-reminder-entry" type="button" hidden></button>
+                <button id="note-completed-entry" type="button" hidden></button>
+            </div>
             <div class="note-editor-wrap">
                 <div id="note-format-toolbar" class="note-format-toolbar" role="toolbar" aria-label="Textformatierung" hidden>
                     <button type="button" data-md-format="**" title="Fett (Strg+B)" aria-label="Fett"><strong>B</strong></button>

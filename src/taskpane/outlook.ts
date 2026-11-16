@@ -23,6 +23,11 @@ type NoteImageState = {
 let noteImageState: NoteImageState | null = null;
 const unsavedImageDrafts = new Map<string, NoteSaveSnapshot>();
 
+let noteWorkflowSupported = false;
+let currentReminderUTC = "";
+let currentCompletedUTC = "";
+let dueFilterActive = false;
+
 let currentMailNotesId = "";
 let shlStatusResetTimer: number | undefined;
 let repairQueueCount = 0;
@@ -241,6 +246,10 @@ Office.onReady((info) => {
 async function runOutlook() {
   setupButtons();
   void initializeDiagnostics();
+  window.setInterval(() => {
+    updateNoteWorkflowUI();
+    void refreshDueCount();
+  }, 30000);
 
   const sequence = ++itemChangeSequence;
 
@@ -442,6 +451,9 @@ function clearCurrentMailDisplay() {
   updateFavoriteButton();
   cancelPendingAutosave();
   currentMailNotesId = "";
+  currentReminderUTC = "";
+  currentCompletedUTC = "";
+  updateNoteWorkflowUI();
   noteImageState = null;
   currentGmlActive = false;
   currentMailKnown = false;
@@ -1524,6 +1536,16 @@ function setupButtons() {
     document.getElementById("note-content") as HTMLElement;
 
   noteContent?.addEventListener("paste", (event) => pasteNoteImage(event, noteContent));
+
+  document.getElementById("btn-note-reminder")?.addEventListener("click", showReminderDialog);
+  document.getElementById("note-reminder-entry")?.addEventListener("click", showReminderDialog);
+  document.getElementById("btn-note-completed")?.addEventListener("click", () => void toggleNoteCompleted());
+  document.getElementById("note-completed-entry")?.addEventListener("click", () => void toggleNoteCompleted());
+  document.getElementById("btn-due")?.addEventListener("click", () => {
+    dueFilterActive = !dueFilterActive;
+    updateNoteWorkflowUI();
+    void refreshSearchForCurrentState();
+  });
 
   const btnAddLink =
     document.getElementById("btn-add-link");
@@ -3360,7 +3382,7 @@ async function refreshSearchForCurrentState(): Promise<void> {
   const input = document.getElementById("search-input") as HTMLInputElement | null;
   const searchText = input?.value.trim() ?? "";
 
-  if (searchText || favoritesFilterActive || activeTags.length > 0 || activePersons.length > 0) {
+  if (searchText || favoritesFilterActive || dueFilterActive || activeTags.length > 0 || activePersons.length > 0) {
     await searchNotes(
       searchText,
       favoritesFilterActive,
@@ -3562,7 +3584,7 @@ function scheduleSearch(searchText: string): void {
   }
 
   const trimmed = searchText.trim();
-  if (!trimmed && !favoritesFilterActive && activeTags.length === 0 && activePersons.length === 0) {
+  if (!trimmed && !favoritesFilterActive && !dueFilterActive && activeTags.length === 0 && activePersons.length === 0) {
     clearSearchResults();
     return;
   }
@@ -3593,6 +3615,8 @@ function clearSearch(): void {
   }
 
   setFavoritesFilterActive(false);
+  dueFilterActive = false;
+  updateNoteWorkflowUI();
   setActiveTags([]);
   setActivePersons([]);
   closeTagPanel();
@@ -3623,6 +3647,7 @@ async function searchNotes(
     const response = await fetch(
       AgentUrl + "/search?q=" + encodeURIComponent(searchText) + "&limit=50" +
       (favoriteOnly ? "&favorite=1" : "") +
+      (dueFilterActive ? "&due=1" : "") +
       (tagNormalizedNames.length > 0 ? "&tags=" + encodeURIComponent(tagNormalizedNames.join("|")) : "") +
       (personNormalizedNames.length > 0 ? "&persons=" + encodeURIComponent(personNormalizedNames.join("|")) : "")
     );
@@ -3805,10 +3830,136 @@ function showMailInformation() {
   );
 }
 
+function formatWorkflowDate(value: string): string {
+  return new Intl.DateTimeFormat("de-DE", {
+    weekday: "short", day: "2-digit", month: "2-digit", year: "numeric",
+    hour: "2-digit", minute: "2-digit"
+  }).format(new Date(value)) + " Uhr";
+}
+
+function updateNoteWorkflowUI(): void {
+  const completed = Boolean(currentCompletedUTC);
+  const due = Boolean(currentReminderUTC && !completed && Date.parse(currentReminderUTC) <= Date.now());
+  const supported = noteWorkflowSupported;
+  const reminderButton = document.getElementById("btn-note-reminder") as HTMLButtonElement | null;
+  const completedButton = document.getElementById("btn-note-completed") as HTMLButtonElement | null;
+  const reminder = document.getElementById("note-reminder-entry") as HTMLButtonElement | null;
+  const completion = document.getElementById("note-completed-entry") as HTMLButtonElement | null;
+  const status = document.getElementById("note-workflow-status");
+  if (reminderButton) {
+    reminderButton.hidden = !supported;
+    reminderButton.disabled = autosaveSuppressed || !getCurrentMailSnapshot();
+    reminderButton.classList.toggle("active", Boolean(currentReminderUTC));
+    reminderButton.classList.toggle("overdue", due);
+    reminderButton.title = currentReminderUTC ? "Wiedervorlage ändern" : "Wiedervorlage setzen";
+    reminderButton.setAttribute("aria-label", reminderButton.title);
+    reminderButton.setAttribute("aria-haspopup", "dialog");
+  }
+  if (completedButton) {
+    completedButton.hidden = !supported;
+    completedButton.disabled = autosaveSuppressed || !getCurrentMailSnapshot();
+    completedButton.classList.toggle("active", completed);
+    completedButton.setAttribute("aria-pressed", String(completed));
+    completedButton.title = completed ? "Wieder öffnen" : "Als erledigt markieren";
+    completedButton.setAttribute("aria-label", completedButton.title);
+  }
+  if (reminder) {
+    reminder.hidden = !supported || !currentReminderUTC;
+    reminder.textContent = currentReminderUTC ? "↺ " + formatWorkflowDate(currentReminderUTC) : "";
+    reminder.classList.toggle("overdue", due);
+    reminder.title = "Wiedervorlage ändern oder entfernen";
+  }
+  if (completion) {
+    completion.hidden = !supported || !completed;
+    completion.textContent = completed ? "✓ " + formatWorkflowDate(currentCompletedUTC) : "";
+    completion.title = "Wieder öffnen";
+  }
+  if (status) status.hidden = !supported || (!currentReminderUTC && !completed);
+  const dueFilter = document.getElementById("btn-due");
+  if (dueFilter) {
+    dueFilter.hidden = !supported;
+    dueFilter.classList.toggle("active", dueFilterActive);
+    dueFilter.setAttribute("aria-pressed", String(dueFilterActive));
+  }
+}
+
+async function refreshDueCount(): Promise<void> {
+  if (!noteWorkflowSupported) return;
+  try {
+    const response = await fetch(AgentUrl + "/reminders/count");
+    if (!response.ok) return;
+    const result = await response.json();
+    setInfoText("due-count", result.count ?? 0);
+  } catch { /* Beim nächsten Intervall erneut versuchen. */ }
+}
+
+async function saveNoteWorkflow(): Promise<void> {
+  updateNoteWorkflowUI();
+  scheduleAutosave();
+  await requestAutosave(true);
+}
+
+async function toggleNoteCompleted(): Promise<void> {
+  if (!noteWorkflowSupported || autosaveSuppressed) return;
+  currentCompletedUTC = currentCompletedUTC ? "" : new Date().toISOString();
+  await saveNoteWorkflow();
+}
+
+function showReminderDialog(): void {
+  if (!noteWorkflowSupported || autosaveSuppressed || document.getElementById("note-reminder-dialog")) return;
+  const sequence = itemChangeSequence;
+  const dialog = document.createElement("dialog");
+  dialog.id = "note-reminder-dialog";
+  dialog.className = "note-reminder-dialog";
+  dialog.setAttribute("aria-labelledby", "note-reminder-dialog-title");
+  const title = document.createElement("h2");
+  title.id = "note-reminder-dialog-title";
+  title.textContent = "Wiedervorlage";
+  const label = document.createElement("label");
+  label.textContent = "Datum und Uhrzeit";
+  const input = document.createElement("input");
+  input.type = "datetime-local";
+  input.required = true;
+  const date = currentReminderUTC ? new Date(currentReminderUTC) : new Date(Date.now() + 3600000);
+  const pad = (value: number) => String(value).padStart(2, "0");
+  input.value = date.getFullYear() + "-" + pad(date.getMonth() + 1) + "-" + pad(date.getDate()) +
+    "T" + pad(date.getHours()) + ":" + pad(date.getMinutes());
+  label.appendChild(input);
+  const actions = document.createElement("div");
+  actions.className = "note-reminder-actions";
+  const button = (text: string, action: () => void) => {
+    const control = document.createElement("button");
+    control.type = "button";
+    control.textContent = text;
+    control.onclick = action;
+    actions.appendChild(control);
+  };
+  const close = () => { dialog.close(); dialog.remove(); };
+  const apply = (value: string) => {
+    close();
+    if (sequence !== itemChangeSequence) return;
+    currentReminderUTC = value;
+    void saveNoteWorkflow();
+  };
+  button("Abbrechen", close);
+  button("Entfernen", () => apply(""));
+  button("Speichern", () => {
+    if (input.reportValidity()) apply(new Date(input.value).toISOString());
+  });
+  dialog.addEventListener("cancel", () => dialog.remove());
+  dialog.append(title, label, actions);
+  document.body.appendChild(dialog);
+  dialog.showModal();
+  input.focus();
+}
+
 async function supportsNoteImages(): Promise<boolean> {
   try {
     const response = await fetch(AgentUrl + "/version");
-    return response.ok && (await response.json()).capabilities?.noteImages === true;
+    if (!response.ok) return false;
+    const info = await response.json();
+    noteWorkflowSupported = info.capabilities?.noteWorkflow === true;
+    return info.capabilities?.noteImages === true;
   } catch {
     return false;
   }
@@ -3976,6 +4127,10 @@ async function loadNote(
     noteImageState = draft?.imageState ?? (imageCapability && Number.isInteger(note.revision)
       ? { revision: note.revision, uploads: new Map(), conflict: false }
       : null);
+    currentReminderUTC = draft?.reminderUtc ?? note.reminderUtc ?? "";
+    currentCompletedUTC = draft?.completedUtc ?? note.completedUtc ?? "";
+    updateNoteWorkflowUI();
+    void refreshDueCount();
     currentNoteExists = Boolean(note.found);
     currentNoteIsFavorite = Boolean(note.isFavorite);
     updateFavoriteButton();
@@ -4011,6 +4166,7 @@ async function loadNote(
 
     autosaveCompletedRevision = autosaveRevision;
     autosaveSuppressed = false;
+    updateNoteWorkflowUI();
     setAutosaveStatus("");
 
     if (draft) {
@@ -4077,6 +4233,8 @@ type NoteSaveSnapshot = CurrentMailIdentity & {
   sequence: number;
   revision: number;
   imageState: NoteImageState | null;
+  reminderUtc: string;
+  completedUtc: string;
 };
 
 function cancelPendingAutosave(): void {
@@ -4205,6 +4363,8 @@ async function drainAutosave(): Promise<boolean> {
           void refreshCurrentNoteTags();
           void refreshCurrentNotePersons();
           void refreshStatisticsCounts();
+          void refreshDueCount();
+          if (dueFilterActive) void refreshSearchForCurrentState();
           void synchronizeMailNotesCategoryForCurrentItem();
           setAutosaveStatus(
             autosaveCompletedRevision < autosaveRevision
@@ -4242,7 +4402,9 @@ function createNoteSaveSnapshot(revision: number): NoteSaveSnapshot | null {
     links: getEditorText("note-links"),
     sequence: itemChangeSequence,
     revision,
-    imageState: noteImageState
+    imageState: noteImageState,
+    reminderUtc: currentReminderUTC,
+    completedUtc: currentCompletedUTC
   };
 }
 
