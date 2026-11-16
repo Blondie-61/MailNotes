@@ -27,6 +27,9 @@ let noteWorkflowSupported = false;
 let currentReminderUTC = "";
 let currentCompletedUTC = "";
 let dueFilterActive = false;
+let dueCountRequestSequence = 0;
+let dueCount = 0;
+let overdueReminderCount = 0;
 
 let currentMailNotesId = "";
 let shlStatusResetTimer: number | undefined;
@@ -246,10 +249,15 @@ Office.onReady((info) => {
 async function runOutlook() {
   setupButtons();
   void initializeDiagnostics();
-  window.setInterval(() => {
+  const refreshReminders = () => {
     updateNoteWorkflowUI();
     void refreshDueCount();
-  }, 30000);
+  };
+  window.setInterval(refreshReminders, 30000);
+  window.addEventListener("focus", refreshReminders);
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden) refreshReminders();
+  });
 
   const sequence = ++itemChangeSequence;
 
@@ -1543,6 +1551,7 @@ function setupButtons() {
   document.getElementById("note-completed-entry")?.addEventListener("click", () => void toggleNoteCompleted());
   document.getElementById("btn-due")?.addEventListener("click", () => {
     dueFilterActive = !dueFilterActive;
+    void refreshDueCount();
     updateNoteWorkflowUI();
     void refreshSearchForCurrentState();
   });
@@ -3574,6 +3583,8 @@ type SearchResultItem = {
   mailDate: string;
   modifiedAt: string;
   snippet: string;
+  reminderUtc?: string;
+  completedUtc?: string;
   tags: string[];
   persons: string[];
 };
@@ -3647,7 +3658,7 @@ async function searchNotes(
     const response = await fetch(
       AgentUrl + "/search?q=" + encodeURIComponent(searchText) + "&limit=50" +
       (favoriteOnly ? "&favorite=1" : "") +
-      (dueFilterActive ? "&due=1" : "") +
+      (dueFilterActive ? "&reminders=1" : "") +
       (tagNormalizedNames.length > 0 ? "&tags=" + encodeURIComponent(tagNormalizedNames.join("|")) : "") +
       (personNormalizedNames.length > 0 ? "&persons=" + encodeURIComponent(personNormalizedNames.join("|")) : "")
     );
@@ -3727,6 +3738,14 @@ function renderSearchResults(items: SearchResultItem[], singularLabel: string = 
     const sender = item.senderName || item.senderAddress || "Unbekannter Absender";
     meta.textContent = sender + (item.mailDate ? " · " + formatDate(item.mailDate) : "");
     button.appendChild(meta);
+
+    if (dueFilterActive && item.reminderUtc) {
+      const reminder = document.createElement("span");
+      reminder.className = "search-result-reminder";
+      reminder.textContent = "↺ " + formatWorkflowDate(item.reminderUtc);
+      reminder.classList.toggle("overdue", Date.parse(item.reminderUtc) <= Date.now());
+      button.appendChild(reminder);
+    }
 
     if (item.snippet) {
       const noteRow = document.createElement("span");
@@ -3839,7 +3858,7 @@ function formatWorkflowDate(value: string): string {
 
 function updateNoteWorkflowUI(): void {
   const completed = Boolean(currentCompletedUTC);
-  const due = Boolean(currentReminderUTC && !completed && Date.parse(currentReminderUTC) <= Date.now());
+  const due = Boolean(currentReminderUTC && Date.parse(currentReminderUTC) <= Date.now());
   const supported = noteWorkflowSupported;
   const reminderButton = document.getElementById("btn-note-reminder") as HTMLButtonElement | null;
   const completedButton = document.getElementById("btn-note-completed") as HTMLButtonElement | null;
@@ -3885,11 +3904,27 @@ function updateNoteWorkflowUI(): void {
 
 async function refreshDueCount(): Promise<void> {
   if (!noteWorkflowSupported) return;
+  const sequence = ++dueCountRequestSequence;
   try {
-    const response = await fetch(AgentUrl + "/reminders/count");
+    const response = await fetch(AgentUrl + "/reminders/count", { cache: "no-store" });
     if (!response.ok) return;
     const result = await response.json();
-    setInfoText("due-count", result.count ?? 0);
+    if (sequence !== dueCountRequestSequence || !noteWorkflowSupported ||
+        !Number.isInteger(result.count) || result.count < 0) return;
+    const overdue = Number.isInteger(result.dueCount) && result.dueCount >= 0 ? result.dueCount : result.count;
+    const changed = result.count !== dueCount || overdue !== overdueReminderCount;
+    overdueReminderCount = overdue;
+    dueCount = result.count;
+    setInfoText("due-count", dueCount);
+    const filter = document.getElementById("btn-due");
+    if (filter) {
+      filter.classList.toggle("has-due", overdueReminderCount > 0);
+      const label = (dueCount === 1 ? "1 Wiedervorlage" : dueCount + " Wiedervorlagen") +
+        (overdueReminderCount ? " · " + overdueReminderCount + " fällig" : "");
+      filter.title = label;
+      filter.setAttribute("aria-label", label);
+    }
+    if (changed && dueFilterActive) void refreshSearchForCurrentState();
   } catch { /* Beim nächsten Intervall erneut versuchen. */ }
 }
 
