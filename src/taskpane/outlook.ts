@@ -490,6 +490,11 @@ function clearCurrentMailDisplay() {
 
   setEditorText("note-content", "");
   setEditorText("note-links", "");
+  document.getElementById("file-links-list")?.replaceChildren();
+  for (const id of ["file-links-warning", "file-links-feedback"]) {
+    const element = document.getElementById(id);
+    if (element) { element.hidden = true; element.textContent = ""; }
+  }
 
   setNoteMeta("", "");
   setText("mail-link-status", "");
@@ -1610,6 +1615,23 @@ function setupButtons() {
   const btnAddLink =
     document.getElementById("btn-add-link");
 
+  const closeLinkMenu = () => {
+    const menu = document.getElementById("link-add-menu");
+    if (menu) menu.hidden = true;
+    btnAddLink?.setAttribute("aria-expanded", "false");
+  };
+  document.getElementById("btn-link-add-url")?.addEventListener("click", () => { closeLinkMenu(); void addLinkFromInput(); });
+  document.getElementById("btn-link-add-file")?.addEventListener("click", () => { closeLinkMenu(); void openFileLinkWindow(); });
+  document.addEventListener("click", event => {
+    if (event.target instanceof Element && !event.target.closest(".link-add-row, #link-add-menu")) closeLinkMenu();
+  });
+  document.addEventListener("keydown", event => {
+    if (event.key === "Escape") closeLinkMenu();
+  });
+  // A drop inside Outlook cannot expose the path. Offer the native drop window.
+  btnAddLink?.addEventListener("dragover", event => { event.preventDefault(); });
+  btnAddLink?.addEventListener("drop", event => { event.preventDefault(); void openFileLinkWindow(); });
+
   const btnCopyMailLink =
     document.getElementById("btn-copy-mail-link");
 
@@ -1888,9 +1910,7 @@ function setupButtons() {
   }
 
   if (btnAddLink) {
-    btnAddLink.onclick = () => {
-      void addLinkFromInput();
-    };
+    btnAddLink.onclick = showLinkAddMenu;
   }
 
   if (btnCopyMailLink) {
@@ -4128,6 +4148,7 @@ async function supportsNoteImages(): Promise<boolean> {
     if (!response.ok) return false;
     const info = await response.json();
     noteWorkflowSupported = info.capabilities?.noteWorkflow === true;
+    fileLinksSupported = info.capabilities?.fileLinks === true;
     return info.capabilities?.noteImages === true;
   } catch {
     return false;
@@ -4894,6 +4915,168 @@ async function rememberCurrentMailLink() {
   }
 }
 
+type StoredFileLink = { id: string; name: string; path: string; local: boolean };
+let fileLinksSupported = false;
+let fileLinksRenderSequence = 0;
+let fileLinkWindowActive = false;
+let fileLinkWindowMailID = "";
+
+async function fileLinkRequest(path: string, parameters: Record<string, string>, method = "GET"): Promise<any> {
+  const query = new URLSearchParams(parameters);
+  const controller = new AbortController();
+  const timeout = window.setTimeout(() => controller.abort(), 8000);
+  try {
+    const response = await fetch(AgentUrl + path + "?" + query, {
+      method, headers: { "X-MailNotes-FileLinks": "1" }, signal: controller.signal
+    });
+    const data = await response.json();
+    if (!response.ok || !data.ok) throw new Error(data.message || "Dateiverknüpfung fehlgeschlagen.");
+    return data;
+  } finally { window.clearTimeout(timeout); }
+}
+
+function showFileLinkFeedback(message: string): void {
+  const status = document.getElementById("file-links-feedback");
+  if (status) { status.textContent = message; status.hidden = !message; }
+}
+
+async function openFileLinkWindow(): Promise<void> {
+  if (fileLinkWindowActive) {
+    if (fileLinkWindowMailID && currentMailNotesId === fileLinkWindowMailID) {
+      try { await fileLinkRequest("/filelinks/window", { mailNotesId: fileLinkWindowMailID }, "POST"); }
+      catch (error) { showFileLinkFeedback(error instanceof Error ? error.message : "Dateifenster nicht erreichbar."); }
+    } else showFileLinkFeedback("Das Dateifenster gehört noch zur zuvor ausgewählten Mail. Bitte dort zuerst Fertig wählen.");
+    return;
+  }
+  if (autosaveSuppressed || !getCurrentMailSnapshot()) return;
+  if (!fileLinksSupported) {
+    showFileLinkFeedback("Bitte den aktualisierten Agenten starten, um Dateien zu verknüpfen."); return;
+  }
+  const sequence = itemChangeSequence;
+  fileLinkWindowActive = true;
+  try {
+    // Also create an otherwise empty note, so a cancelled/switching UI can never
+    // redirect the selection to another mail. The server binds to this note ID.
+    if (!currentNoteExists) autosaveRevision++;
+    if (!await requestAutosave(true) || sequence !== itemChangeSequence) return;
+    const mailID = currentMailNotesId;
+    if (!mailID) throw new Error("Die Notiz konnte nicht zugeordnet werden.");
+    fileLinkWindowMailID = mailID;
+    const { token } = await fileLinkRequest("/filelinks/window", { mailNotesId: mailID }, "POST");
+    showFileLinkFeedback("Dateifenster geöffnet – weitere Dateien dort hinzufügen.");
+    let savedRevision = 0;
+    const deadline = Date.now() + 24 * 60 * 60 * 1000;
+    while (Date.now() < deadline) {
+      await new Promise(resolve => window.setTimeout(resolve, 750));
+      const { state, revision, message } = await fileLinkRequest("/filelinks/session", { token });
+      if (Number.isInteger(revision) && revision > savedRevision) {
+        savedRevision = revision;
+        if (currentMailNotesId === mailID) void renderFileLinks(itemChangeSequence);
+      }
+      if (state === "error") throw new Error(message || "Dateien konnten nicht verknüpft werden.");
+      if (state === "done") {
+        if (currentMailNotesId === mailID) {
+          showFileLinkFeedback("");
+          await renderFileLinks(itemChangeSequence);
+        }
+        return;
+      }
+      if (state === "cancelled" || state === "unknown") {
+        if (currentMailNotesId === mailID) showFileLinkFeedback("");
+        return;
+      }
+    }
+    if (currentMailNotesId === mailID) showFileLinkFeedback("Dateiauswahl abgelaufen. Bitte erneut öffnen.");
+  } catch (error) {
+    if (sequence === itemChangeSequence) showFileLinkFeedback(error instanceof Error ? error.message : "Dateiverknüpfung fehlgeschlagen.");
+  } finally { fileLinkWindowActive = false; fileLinkWindowMailID = ""; }
+}
+
+function showLinkAddMenu(): void {
+  const menu = document.getElementById("link-add-menu");
+  if (!menu) return;
+  menu.hidden = !menu.hidden;
+  document.getElementById("btn-add-link")?.setAttribute("aria-expanded", String(!menu.hidden));
+  if (!menu.hidden) menu.querySelector<HTMLButtonElement>("button")?.focus();
+}
+
+async function renderFileLinks(expectedSequence: number): Promise<void> {
+  const renderSequence = ++fileLinksRenderSequence;
+  const list = document.getElementById("file-links-list");
+  const warning = document.getElementById("file-links-warning");
+  if (!list || !warning) return;
+  list.replaceChildren(); warning.hidden = true;
+  if (!fileLinksSupported || !currentMailNotesId) return;
+  const mailID = currentMailNotesId;
+  const current = () => expectedSequence === itemChangeSequence && renderSequence === fileLinksRenderSequence && mailID === currentMailNotesId;
+  try {
+    const data = await fileLinkRequest("/filelinks", { mailNotesId: mailID });
+    if (!current()) return;
+    const files: StoredFileLink[] = data.files;
+    let unavailable = 0, unchecked = 0;
+    const updateWarning = () => {
+      if (!current()) return;
+      warning.textContent = [unavailable ? `${unavailable} Datei(en) nicht erreichbar` : "", unchecked ? "Dateiprüfung nicht abgeschlossen" : ""].filter(Boolean).join(" · ");
+      warning.hidden = !warning.textContent;
+    };
+    const checks: (() => Promise<void>)[] = [];
+    for (const file of files) {
+      const row = document.createElement("div"); row.className = "link-row file-link-row";
+      const open = document.createElement("a"); open.href = "#"; open.className = "link-open"; open.title = file.path;
+      const title = document.createElement("span"); title.className = "link-title";
+      title.innerHTML = '<svg class="file-link-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M10 13a5 5 0 0 0 7.1 0l2-2a5 5 0 0 0-7.1-7.1l-1.2 1.2"/><path d="M14 11a5 5 0 0 0-7.1 0l-2 2a5 5 0 0 0 7.1 7.1l1.2-1.2"/></svg>';
+      title.appendChild(document.createTextNode(file.name));
+      const subtitle = document.createElement("span"); subtitle.className = "link-subtitle";
+      subtitle.textContent = file.local ? "Wird geprüft …" : "Auf diesem Gerät nicht verfügbar";
+      open.append(title, subtitle);
+      open.onclick = event => {
+        event.preventDefault();
+        void fileLinkRequest("/filelinks/open", { mailNotesId: mailID, linkId: file.id }, "POST")
+          .catch(error => { if (current()) showFileLinkFeedback(error.message); });
+      };
+      const actions = document.createElement("div"); actions.className = "link-actions";
+      const copy = createCopyButton(file.path, "Dateipfad kopieren");
+      const remove = document.createElement("button"); remove.className = "link-action"; remove.type = "button";
+      remove.title = "Verknüpfung entfernen"; remove.setAttribute("aria-label", "Verknüpfung entfernen");
+      remove.innerHTML = '<span class="icon-delete">×</span>';
+      remove.onclick = async () => {
+        remove.disabled = true;
+        try {
+          await fileLinkRequest("/filelinks", { mailNotesId: mailID, linkId: file.id }, "DELETE");
+          if (current()) await renderFileLinks(expectedSequence);
+        } catch (error) {
+          if (current()) showFileLinkFeedback(error instanceof Error ? error.message : "Entfernen fehlgeschlagen.");
+        } finally { remove.disabled = false; }
+      };
+      actions.append(copy, remove); row.append(open, actions); list.append(row);
+      if (!file.local) { unavailable++; row.classList.add("file-link-unavailable"); }
+      else checks.push(async () => {
+        if (!current()) return;
+        try {
+          const result = await fileLinkRequest("/filelinks/check", { mailNotesId: mailID, linkId: file.id });
+          if (!current()) return;
+          subtitle.textContent = result.available ? "" : "Datei nicht erreichbar";
+          if (!result.available) { unavailable++; row.classList.add("file-link-unavailable"); }
+        } catch {
+          if (!current()) return;
+          unchecked++; subtitle.textContent = "Prüfung nicht möglich";
+        }
+        updateWarning();
+      });
+    }
+    updateWarning();
+    // Bound concurrent filesystem probes; each has its own timeout, outside DB lock.
+    let next = 0;
+    await Promise.all(Array.from({ length: Math.min(4, checks.length) }, async () => {
+      while (next < checks.length && current()) await checks[next++]();
+    }));
+  } catch (error) {
+    if (current()) {
+      warning.textContent = "Dateiverknüpfungen konnten nicht geladen werden."; warning.hidden = false;
+    }
+  }
+}
+
 async function renderLinks(
   expectedSequence: number = itemChangeSequence
 ) {
@@ -5029,6 +5212,7 @@ async function renderLinks(
   }
 
   list.replaceChildren(fragment);
+  void renderFileLinks(expectedSequence);
 }
 
 async function resolveRenderedMailLink(

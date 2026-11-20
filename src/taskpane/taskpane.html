@@ -252,11 +252,20 @@
                 <button
                     id="btn-add-link"
                     class="link-add-button"
+                    title="Link oder Datei hinzufügen" aria-label="Link oder Datei hinzufügen"
+                    aria-haspopup="true" aria-expanded="false" aria-controls="link-add-menu"
                     type="button">
                     +
                 </button>
 
             </div>
+
+            <div id="link-add-menu" class="link-add-menu" hidden>
+                <button id="btn-link-add-url" type="button">Link einfügen</button>
+                <button id="btn-link-add-file" type="button">Dateien verknüpfen …</button>
+            </div>
+            <div id="file-links-feedback" class="file-links-feedback" role="status" hidden></div>
+            <div id="file-links-warning" class="file-links-warning" role="status" hidden></div>
 
             <textarea
                 id="note-links"
@@ -266,6 +275,8 @@
                 id="links-list"
                 class="links-list">
             </div>
+
+            <div id="file-links-list" class="links-list"></div>
 
             <div
                 id="backlinks-section"
