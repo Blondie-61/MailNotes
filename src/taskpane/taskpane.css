@@ -764,9 +764,12 @@ button:disabled {
 }
 
 .note-delete-button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
     width: 26px;
     height: 28px;
-    padding: 4px 3px;
+    padding: 0;
     border: 0;
     border-radius: 6px;
     background: transparent;
@@ -798,8 +801,8 @@ button:disabled {
 
 .note-delete-icon {
     display: block;
-    width: 20px;
-    height: 20px;
+    width: 22px;
+    height: 22px;
     fill: none;
     stroke: currentColor;
     stroke-width: 1.8;
@@ -1583,7 +1586,7 @@ button:disabled {
 
 #btn-note-completed.active { color: #8e8e93; }
 
-.reminder-filter-panel button span { display: inline-block; width: 18px; text-align: center; margin-right: 4px; font-size: 15px; }
+.reminder-filter-panel button > span[aria-hidden="true"] { display: inline-block; width: 18px; text-align: center; margin-right: 4px; font-size: 15px; }
 .reminder-filter-summary[data-state="future"] { color: #287a46; }
 .reminder-filter-summary[data-state="due"] { color: #b34848; }
 
@@ -1618,3 +1621,70 @@ button:disabled {
     fill: none; stroke: currentColor; stroke-width: 1.7;
     stroke-linecap: round; stroke-linejoin: round;
 }
+
+.reminder-due-action {
+    border: 0; padding: 0; background: transparent; color: inherit;
+    font: inherit; text-align: left; cursor: pointer; border-radius: 3px;
+}
+.reminder-due-action:hover { text-decoration: underline; text-underline-offset: 2px; }
+.reminder-due-action:focus-visible { outline: 2px solid currentColor; outline-offset: 3px; }
+
+.reminder-option-count { opacity: 0.75; font-weight: 400; }
+
+.note-tag-token {
+    border-radius: 4px;
+    background: #f2f2f4;
+    color: #55555a;
+}
+
+.note-markdown-task-checkbox { cursor: pointer; }
+.note-markdown-task-checkbox:focus-visible { outline: 2px solid #1769aa; outline-offset: 2px; border-radius: 2px; }
+
+.note-format-color-wrap { position: relative; }
+.note-format-color-icon { border-bottom: 3px solid #1769aa; padding: 0 2px; }
+.note-format-color-menu[hidden] { display: none !important; }
+.note-format-color-menu { position: absolute; z-index: 20; top: 100%; left: 50%; transform: translateX(-50%); display: grid; grid-template-columns: repeat(4, 30px); gap: 5px; padding: 8px; background: #fff; border: 1px solid #d1d1d6; border-radius: 9px; box-shadow: 0 3px 14px #0002; }
+.note-format-color-menu button { color: var(--note-swatch); width: 30px; height: 30px; border: 1px solid #d1d1d6; border-radius: 5px; font-weight: 700; }
+.note-format-color-menu button:focus-visible { outline: 2px solid #1769aa; }
+.note-text-color .note-person-token, .note-text-color .note-tag-token { color: inherit; }
+
+.note-format-toolbar button:disabled { opacity: .35; cursor: default; }
+.note-format-toolbar button:disabled:hover { background: transparent; }
+.note-image-dialog { box-sizing: border-box; width: min(340px, calc(100vw - 32px)); padding: 18px; border: 1px solid #c7c7cc; border-radius: 12px; color: #242424; background: #fff; box-shadow: 0 10px 35px #0003; }
+.note-image-dialog::backdrop { background: #0003; }
+.note-image-dialog h3 { margin: 0 0 10px; font-size: 17px; }
+.note-image-dialog p { margin: 8px 0 12px; font-size: 13px; }
+.note-image-dialog .confirm-button { min-width: 0; padding: 6px 10px; font-size: 13px; }
+.note-image-paste { padding: 16px 10px; margin-top: 12px; border: 1px dashed #9ba6b2; border-radius: 8px; background: #f7f8fb; font-size: 13px; text-align: center; cursor: text; }
+.note-image-paste:focus { outline: 2px solid #1769aa; outline-offset: 2px; }
+.note-image-formats { color: #6e6e73; }
+.note-image-feedback { font-size: 12px; color: #b24646; }
+.note-image-actions { display: flex; justify-content: flex-end; margin-top: 12px; }
+
+.versioning-hint { color: #6e6e73; font-size: 12px; margin: 4px 0; }
+#versioning-status { color: #b24646; font-size: 12px; }
+.note-history-dialog { box-sizing: border-box; width: min(520px, calc(100vw - 24px)); max-height: calc(100vh - 24px); padding: 18px; border: 1px solid #c7c7cc; border-radius: 12px; background: #fff; color: #242424; }
+.note-history-dialog::backdrop { background: #0003; }
+.note-history-dialog h3 { margin: 0 0 10px; }
+.note-history-dialog p { font-size: 12px; color: #6e6e73; }
+.note-history-dialog select,.note-history-dialog textarea { box-sizing: border-box; width: 100%; padding: 8px; border: 1px solid #c7c7cc; border-radius: 6px; }
+.note-history-dialog textarea { height: 170px; resize: vertical; margin-top: 10px; }
+.note-history-dialog .confirm-button { min-width: 0; padding: 6px 9px; font-size: 12px; }
+.note-history-dialog .note-image-actions { gap: 8px; flex-wrap: wrap; }
+.note-history-attachments { overflow-wrap: anywhere; font-size: 12px; }
+.note-history-attachments img { max-width: 100%; max-height: 180px; }
+
+/* Versionsangabe im normalen Fluss unter Titel und Aktionen. */
+.note-title-row { margin-bottom: 10px; }
+.note-title-row > .section-title { margin-bottom: 0; min-width: 0; }
+.note-title-actions { flex-shrink: 0; }
+.note-version-label { margin: -3px 0 7px; font-size: 10px; font-weight: 400; line-height: 1.4; color: #8e8e93; overflow-wrap: anywhere; }
+.note-version-label:not([hidden]) + .note-workflow-status { margin-top: 0; }
+.note-version-label[hidden] { display: none; }
+
+.note-history-preview { box-sizing: border-box; min-height: 120px; max-height: 40vh; overflow: auto; margin: 10px 0; cursor: default; }
+.note-history-preview .note-markdown-checkbox { cursor: default; }
+
+#btn-note-history > svg { transform: translateY(2px); }
+
+#btn-note-reminder { transform: translateY(1px); }

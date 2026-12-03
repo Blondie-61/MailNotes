@@ -51,3 +51,5 @@ src/taskpane/taskpane.txt
 
 * Kopie *
 *.rtf
+# Finder-Metadaten
+._*

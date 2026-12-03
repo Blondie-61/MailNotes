@@ -1,0 +1,66 @@
+// Exercise the real toolbar handlers and shared image import without live data.
+window.__mnToolbarTestDone=(async()=>{try {
+    const editor=document.getElementById('note-content'),view=document.getElementById('note-markdown-view');
+    const toolbar=document.getElementById('note-format-toolbar');
+    const tick=()=>new Promise(resolve=>setTimeout(resolve,20));
+    const text=()=>getEditorText('note-content');
+    const edit=async(raw,start=0,end=raw.length)=>{
+        noteMarkdownEditing=true;editor.hidden=false;view.hidden=true;setEditorText('note-content',raw);
+        setNoteToolSelection(editor,start,end);editor.dispatchEvent(new MouseEvent("mouseup",{bubbles:true}));await tick();
+    };
+    await edit('Erste Aufgabe\n\nZweite Aufgabe');
+    assert(!toolbar.hidden,'toolbar appears for marked text');
+    toolbar.querySelector('[data-md-task="open"]').click();
+    assert(text()==='- [ ] Erste Aufgabe\n\n- [ ] Zweite Aufgabe','open tasks from selected lines');
+    toolbar.querySelector('[data-md-task="done"]').click();
+    assert(text()==='- [x] Erste Aufgabe\n\n- [x] Zweite Aufgabe','completed tasks from selected lines');
+    toolbar.querySelector('[data-md-task="open"]').click();showNoteMarkdownView();
+    assert(view.querySelectorAll('.note-markdown-task-checkbox').length===2,'created tasks remain clickable in preview');
+    await edit('- [x] Erste\n\n```\nCode\n```\n□ Zweite');
+    toolbar.querySelector('[data-md-task="open"]').click();
+    assert(text()==='- [ ] Erste\n\n```\nCode\n```\n- [ ] Zweite','task tool preserves blanks/code and converts legacy task');
+    await edit('**Sterne** #Software');toolbar.querySelector('[data-md-escape]').click();
+    const escaped=String.raw`\*\*Sterne\*\* \#Software`;
+    assert(text()===escaped,'toolbar escape must mask markup');showNoteMarkdownView();
+    assert(view.textContent==='**Sterne** #Software'&&!view.querySelector('strong,.note-tag-token'),'escaped preview remains literal');
+    await edit(escaped);toolbar.querySelector('[data-md-escape]').click();assert(text()==='**Sterne** #Software','toolbar escape is reversible');
+    await edit('Text ohne Auswahl',4,4);assert(toolbar.hidden,'toolbar must remain hidden without selection (user preference)');
+
+    const png=Uint8Array.from(atob('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Wl6VU0AAAAASUVORK5CYII='),x=>x.charCodeAt(0));
+    const image=new File([png],'test.png',{type:'image/png'});
+    const clipboard=()=>{const d=new DataTransfer();d.items.add(image);return d;};
+    const freshState=()=>{noteImageState={revision:0,uploads:new Map(),conflict:false};};
+    const onInput=()=>scheduleAutosave();editor.addEventListener('input',onInput);
+    const untilClosed=dialog=>new Promise((resolve,reject)=>{
+        const observer=new MutationObserver(()=>{if(!dialog.isConnected){observer.disconnect();resolve();}});
+        observer.observe(document.body,{childList:true});setTimeout(()=>{observer.disconnect();if(dialog.isConnected)reject(Error('image dialog did not close: '+(dialog.querySelector('.note-image-feedback')?.textContent||'no feedback')));},1200);
+    });
+    freshState();await edit('VOR ersetzen NACH',4,12);toolbar.querySelector('[data-md-image]').click();
+    let dialog=document.getElementById('note-image-dialog');assert(dialog&&noteMarkdownImageDialogOpen,'image button opens dialog');
+    assert(dialog.querySelector('.note-image-paste').textContent.includes('V'),'image dialog explains paste shortcut');
+    const selectedFile=dialog.querySelector('input[type="file"]');selectedFile.files=clipboard().files;
+    let closed=untilClosed(dialog);selectedFile.dispatchEvent(new Event('change'));await closed;
+    assert(!noteMarkdownImageDialogOpen&&noteImageState.uploads.size===1,'file import creates one upload and closes dialog');
+    assert(/^VOR !\[Bild\]\(mailnotes-image:[^)]+\) NACH$/.test(text()),'file insertion preserves outside text and replaces selection');
+    assert(savedTaskText===text(),'file import dispatches autosave input');showNoteMarkdownView();assert(view.querySelector('img')?.src.startsWith('data:image/png'),'new upload appears in preview');
+    freshState();await edit('Bild aus Zwischenablage',0,4);toolbar.querySelector('[data-md-image]').click();
+    dialog=document.getElementById('note-image-dialog');closed=untilClosed(dialog);
+    dialog.querySelector('.note-image-paste').dispatchEvent(new ClipboardEvent('paste',{bubbles:true,cancelable:true,clipboardData:clipboard()}));await closed;
+    assert(noteImageState.uploads.size===1&&text().endsWith(' aus Zwischenablage'),'dialog paste shares insertion path');
+    freshState();await edit('Abbrechen');toolbar.querySelector('[data-md-image]').click();dialog=document.getElementById('note-image-dialog');
+    const canceledFile=dialog.querySelector('input[type="file"]');canceledFile.files=clipboard().files;canceledFile.dispatchEvent(new Event('change'));
+    dialog.querySelector('.note-image-actions button').click();await tick();assert(text()==='Abbrechen'&&noteImageState.uploads.size===0,'cancel while loading must not insert image');
+    freshState();await edit('Direktes Einfügen');
+    const inputReceived=new Promise(resolve=>editor.addEventListener('input',resolve,{once:true}));
+    pasteNoteImage(new ClipboardEvent('paste',{cancelable:true,clipboardData:clipboard()}),editor);await inputReceived;
+    assert(noteImageState.uploads.size===1&&text().includes('mailnotes-image:'),'original direct-paste path still works');
+    const rejects=async(promise,part)=>{try{await promise;throw Error('expected rejection: '+part);}catch(e){assert(e.message.includes(part),'wrong image failure: '+e.message);}};
+    freshState();await edit('Grenzfälle');let target=captureNoteImageTarget(editor);
+    await rejects(insertNoteImageFile(new File(['x'],'bad.svg',{type:'image/svg+xml'}),editor,target),'PNG');
+    await rejects(insertNoteImageFile(new File([],'empty.png',{type:'image/png'}),editor,target),'5 MiB');
+    await rejects(insertNoteImageFile(new File([new Uint8Array(NOTE_IMAGE_LIMIT+1)],'large.png',{type:'image/png'}),editor,target),'5 MiB');
+    let reading=insertNoteImageFile(image,editor,target);itemChangeSequence++;setEditorText('note-content','Andere Mail');await rejects(reading,'E-Mail');assert(noteImageState.uploads.size===0&&text()==='Andere Mail','mail switch prevents stale image insertion');
+    freshState();await edit('Noch unverändert');target=captureNoteImageTarget(editor);reading=insertNoteImageFile(image,editor,target);setEditorText('note-content','Bearbeitet');await rejects(reading,'Notiz');assert(text()==='Bearbeitet'&&noteImageState.uploads.size===0,'concurrent edit prevents stale image insertion');
+    editor.removeEventListener('input',onInput);noteImageState=null;
+    document.getElementById('result').textContent+='; PASS toolbar tools: open/completed tasks, reversible escapes, selection-only visibility, file/paste image insertion, cancel, validation and stale-target protection';
+}catch(e){document.getElementById('result').textContent='FAIL toolbar tools '+e.stack;}})();

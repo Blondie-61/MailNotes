@@ -64,6 +64,11 @@
         <button id="btn-database-path" class="info-database-button" type="button">Pfad ändern …</button>
       </div>
       <div class="info-separator"></div>
+      <div id="versioning-settings" class="info-category-settings" hidden>
+        <label class="info-category-enabled"><input id="versioning-enabled" type="checkbox" /><span>Versionsverlauf aktivieren</span></label>
+        <p class="versioning-hint">Bewahrt frühere Bearbeitungsstände Deiner Notizen auf.</p>
+        <div id="versioning-status" role="status"></div>
+      </div>
       <div class="info-category-settings">
         <label class="info-category-enabled">
           <input id="category-enabled" type="checkbox" />
@@ -113,15 +118,17 @@
             </div>
             <div id="reminder-filter-panel" class="reminder-filter-panel" role="radiogroup" aria-label="Wiedervorlagen filtern" hidden>
                 <button type="button" data-reminder-filter="off" role="radio" aria-checked="true"><span aria-hidden="true">−</span> Ohne Filter</button>
-                <button type="button" data-reminder-filter="active" role="radio" aria-checked="false"><span aria-hidden="true">↺</span> Alle offenen WVL</button>
-                <button type="button" data-reminder-filter="future" role="radio" aria-checked="false"><span aria-hidden="true">↺</span> Zukünftig</button>
-                <button type="button" data-reminder-filter="due" role="radio" aria-checked="false"><span aria-hidden="true">↺</span> Fällig</button>
-                <button type="button" data-reminder-filter="completed" role="radio" aria-checked="false"><span aria-hidden="true">✓</span> Erledigt</button>
+                <button type="button" data-reminder-filter="active" role="radio" aria-checked="false"><span aria-hidden="true">↺</span> <span class="reminder-option-label">Alle offenen WVL</span> <span class="reminder-option-count" data-reminder-count="active">(0)</span></button>
+                <button type="button" data-reminder-filter="future" role="radio" aria-checked="false"><span aria-hidden="true">↺</span> <span class="reminder-option-label">Zukünftig</span> <span class="reminder-option-count" data-reminder-count="future">(0)</span></button>
+                <button type="button" data-reminder-filter="due" role="radio" aria-checked="false"><span aria-hidden="true">↺</span> <span class="reminder-option-label">Fällig</span> <span class="reminder-option-count" data-reminder-count="due">(0)</span></button>
+                <button type="button" data-reminder-filter="completed" role="radio" aria-checked="false"><span aria-hidden="true">✓</span> <span class="reminder-option-label">Erledigt</span> <span class="reminder-option-count" data-reminder-count="completed">(–)</span></button>
             </div>
             <div id="reminder-filter-summary" class="reminder-filter-summary"></div>
             <div id="tag-filter-panel" class="tag-filter-panel" hidden></div>
             <div id="person-filter-panel" class="person-filter-panel" hidden></div>
-            <div id="reminder-due-notice" class="reminder-due-notice" role="status" aria-live="polite" hidden></div>
+            <div id="reminder-due-notice" class="reminder-due-notice" role="status" aria-live="polite" hidden>
+                <button id="reminder-due-action" class="reminder-due-action" type="button" title="Alle fälligen Wiedervorlagen anzeigen – Suche und andere Filter zurücksetzen"></button>
+            </div>
             <div id="search-status" class="search-status"></div>
             <div id="search-results" class="search-results" hidden></div>
         </section>
@@ -184,12 +191,14 @@
                             <path d="M4.5 6.5h15M9 6.5V4h6v2.5M6.5 6.5l.8 13h9.4l.8-13M10 10v6M14 10v6" />
                         </svg>
                     </button>
+                    <button id="btn-note-history" class="note-workflow-button" type="button" title="Versionsverlauf" aria-label="Versionsverlauf" hidden><svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 11a9 9 0 1 1 2.5 7"/><path d="M3 4v7h7M12 7v5l3 2"/></svg></button>
                     <button id="btn-note-reminder" class="note-workflow-button" type="button" title="Wiedervorlage setzen" aria-label="Wiedervorlage setzen" hidden>↺</button>
                     <button id="btn-note-completed" class="note-workflow-button" type="button" title="Als erledigt markieren" aria-label="Als erledigt markieren" aria-pressed="false" hidden>✓</button>
                     <button id="btn-note-favorite" class="note-favorite-button" type="button" title="Als Favorit markieren" aria-label="Als Favorit markieren" aria-pressed="false" disabled>♡</button>
                 </div>
             </div>
 
+            <div id="note-version-label" class="note-version-label" hidden></div>
             <div id="note-workflow-status" class="note-workflow-status" hidden>
                 <button id="note-reminder-entry" type="button" hidden></button>
                 <button id="note-completed-entry" type="button" hidden></button>
@@ -200,6 +209,19 @@
                     <button type="button" data-md-format="*" title="Kursiv (Strg+I)" aria-label="Kursiv"><em>I</em></button>
                     <button type="button" data-md-format="++" title="Unterstreichen (Strg+U)" aria-label="Unterstreichen"><u>U</u></button>
                     <button type="button" data-md-format="~~" title="Durchstreichen (Strg+Shift+X)" aria-label="Durchstreichen"><s>S</s></button>
+                    <div class="note-format-color-wrap">
+                        <button type="button" id="note-format-color-toggle" title="Schriftfarbe" aria-label="Schriftfarbe" aria-haspopup="true" aria-expanded="false"><span class="note-format-color-icon">A</span></button>
+                        <div id="note-format-color-menu" class="note-format-color-menu" aria-label="Schriftfarbe" hidden>
+                            <button type="button" data-md-color="default" title="Standardfarbe" aria-label="Standardfarbe" style="--note-swatch:currentColor"><span aria-hidden="true">A</span></button>
+                            <button type="button" data-md-color="gray" title="Grau" aria-label="Grau" style="--note-swatch:#6e6e73"><span aria-hidden="true">A</span></button>
+                            <button type="button" data-md-color="red" title="Rot" aria-label="Rot" style="--note-swatch:#ba3535"><span aria-hidden="true">A</span></button>
+                            <button type="button" data-md-color="orange" title="Orange" aria-label="Orange" style="--note-swatch:#a85b00"><span aria-hidden="true">A</span></button>
+                            <button type="button" data-md-color="green" title="Grün" aria-label="Grün" style="--note-swatch:#218044"><span aria-hidden="true">A</span></button>
+                            <button type="button" data-md-color="teal" title="Türkis" aria-label="Türkis" style="--note-swatch:#087f83"><span aria-hidden="true">A</span></button>
+                            <button type="button" data-md-color="blue" title="Blau" aria-label="Blau" style="--note-swatch:#1769aa"><span aria-hidden="true">A</span></button>
+                            <button type="button" data-md-color="violet" title="Violett" aria-label="Violett" style="--note-swatch:#8051b0"><span aria-hidden="true">A</span></button>
+                        </div>
+                    </div>
                     <span class="note-format-separator" aria-hidden="true"></span>
                     <button type="button" data-md-code="1" title="Inline-Code" aria-label="Inline-Code">&lt;/&gt;</button>
                     <button type="button" data-md-link="1" title="Link einfügen (Strg+K)" aria-label="Link einfügen" class="note-format-link-button"><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 13a5 5 0 0 0 7.1 0l2-2a5 5 0 0 0-7.1-7.1l-1.2 1.2"/><path d="M14 11a5 5 0 0 0-7.1 0l-2 2a5 5 0 0 0 7.1 7.1l1.2-1.2"/></svg></button>
@@ -212,6 +234,10 @@
                             <button type="button" data-md-block="h3" role="menuitem" title="Überschrift 3">H3</button>
                         </div>
                     </div>
+                    <button type="button" data-md-task="open" title="Aufgabe offen" aria-label="Aufgabe offen">□</button>
+                    <button type="button" data-md-task="done" title="Aufgabe erledigt" aria-label="Aufgabe erledigt">☑</button>
+                    <button type="button" data-md-escape="1" title="Markdown-Zeichen als Text anzeigen – erneut klicken zum Aufheben" aria-label="Markdown-Zeichen maskieren">\*</button>
+                    <button type="button" data-md-image="1" title="Bild einfügen – Datei oder Zwischenablage" aria-label="Bild einfügen"><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="8" cy="9" r="1.3"/><path d="m4 18 5-5 3 3 4-6 5 7"/></svg></button>
                     <button type="button" data-md-block="ul" title="Aufzählung" aria-label="Aufzählung">•≡</button>
                     <button type="button" data-md-block="ol" title="Nummerierte Liste" aria-label="Nummerierte Liste">1≡</button>
                     <button type="button" data-md-block="quote" title="Zitat" aria-label="Zitat">&quot;</button>
@@ -373,7 +399,7 @@
         <div class="confirm-dialog" role="dialog" aria-modal="true" aria-labelledby="note-delete-confirm-title" aria-describedby="note-delete-confirm-text">
             <div id="note-delete-confirm-title" class="confirm-title">Notiz wirklich löschen?</div>
             <div id="note-delete-confirm-text" class="confirm-text">
-                Inhalt, Links, Favorit sowie Tag-/Personen-Zuordnungen werden entfernt.
+                Die Notiz und ihre Zuordnungen werden gelöscht.
             </div>
             <div class="confirm-actions">
                 <button id="btn-note-delete-cancel" class="confirm-button" type="button">Abbrechen</button>

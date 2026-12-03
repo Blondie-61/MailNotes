@@ -3,12 +3,30 @@
 declare const __MAILNOTES_BUILD_TIME__: string;
 declare const __MAILNOTES_BUILD_COMMIT__: string;
 
+import { NoteHistoryClient } from "./noteHistory";
 import { MailNotesConfig } from "../config";
 import { installFocusClickRecovery } from "./focusClickRecovery";
 
 const AgentUrl = MailNotesConfig.agentUrl;
 const ENABLE_LOGGING = MailNotesConfig.enableLogging;
 
+let loadedNoteIdentity: CurrentMailIdentity | null = null;
+const noteHistory = new NoteHistoryClient({
+  url: AgentUrl,
+  context: () => loadedNoteIdentity && currentMailNotesId ? { mailNotesId: currentMailNotesId, revision: noteImageState?.revision ?? 0, key: loadedNoteIdentity.messageId + ":" + itemChangeSequence } : null,
+  flush: () => requestAutosave(true),
+  render: (target, source, imageUrl) => renderNoteMarkdownInto(target, source, { readOnly: true, imageUrl }),
+  reload: async () => {
+    invalidateNoteAutocompleteCache();
+    const sequence = itemChangeSequence;
+    await loadNote(sequence);
+    if (sequence === itemChangeSequence) {
+      await refreshStatisticsCounts();
+      await refreshSearchForCurrentState();
+    }
+  },
+  notice: message => setAutosaveStatus(message)
+});
 let itemChangeSequence = 0;
 const NOTE_IMAGE_REFERENCE = /!\[((?:\\.|[^\]\\\r\n])*)\]\(mailnotes-image:([a-fA-F0-9]{8}(?:-[a-fA-F0-9]{4}){3}-[a-fA-F0-9]{12})\)/;
 const NOTE_IMAGE_LIMIT = 5 * 1024 * 1024;
@@ -34,6 +52,8 @@ let reminderFilterState = "active";
 let dueCountRequestSequence = 0;
 let dueCount = 0;
 let overdueReminderCount = 0;
+let futureReminderCount = 0;
+let completedReminderCount: number | null = null;
 
 let currentMailNotesId = "";
 let shlStatusResetTimer: number | undefined;
@@ -100,6 +120,10 @@ let noteAutocompleteContext: NoteAutocompleteContext | null = null;
 let noteAutocompleteTags: TagInfo[] | null = null;
 let noteAutocompletePersons: PersonInfo[] | null = null;
 let noteAutocompleteRequestSequence = 0;
+let noteAutocompleteCacheGeneration = 0;
+let noteAutocompleteTagRequest: Promise<NoteAutocompleteItem[]> | null = null;
+let noteAutocompletePersonRequest: Promise<NoteAutocompleteItem[]> | null = null;
+const pendingNoteAutocomplete = new Set<{ editor: HTMLElement; sequence: number; span: HTMLSpanElement }>();
 
 const AUTOSAVE_DELAY_MS = 800;
 
@@ -172,19 +196,21 @@ function delay(ms: number): Promise<void> {
 async function fetchAgentWithStartupRetry(
   path: string,
   attempts: number = 8,
-  delayMs: number = 500
+  delayMs: number = 500,
+  signal?: AbortSignal
 ): Promise<Response> {
   let lastError: unknown;
 
   for (let attempt = 1; attempt <= attempts; attempt++) {
     try {
-      const response = await fetch(AgentUrl + path);
+      const response = await fetch(AgentUrl + path, { signal });
       if (response.ok) {
         return response;
       }
 
       lastError = new Error("Agent returned HTTP " + response.status);
     } catch (error) {
+      if (signal?.aborted) throw error;
       lastError = error;
     }
 
@@ -252,6 +278,7 @@ Office.onReady((info) => {
 
 async function runOutlook() {
   setupButtons();
+  noteHistory.initialize();
   installFocusClickRecovery(document, (phase, button) => {
     fileLog("focus click recovery", { phase, target: button.id || "button" }, true);
   });
@@ -280,6 +307,7 @@ async function handleItemChanged() {
   if (!saved && autosavePendingSnapshot?.imageState) {
     unsavedImageDrafts.set(autosavePendingSnapshot.messageId, autosavePendingSnapshot);
   }
+  await noteHistory.leave().catch(error => fileLog("version close error", { message: String(error) }));
   const sequence = ++itemChangeSequence;
 
   log("ItemChanged", sequence);
@@ -854,6 +882,7 @@ async function synchronizeMailNotesCategoryForCurrentItem(previousCategoryName: 
 // Nur die Ansicht wird aus sicheren DOM-Textknoten aufgebaut (kein innerHTML).
 let noteMarkdownEditing = false;
 let noteMarkdownLinkDialogOpen = false;
+let noteMarkdownImageDialogOpen = false;
 
 // Kleine, sichere Inline-Markdown-Darstellung. Kein HTML-Parsing und keine
 // Veraenderung des gespeicherten Texts. Verschachtelung von ** und * ist erlaubt.
@@ -867,14 +896,262 @@ function mnSafeNoteLinkUrl(value: string): string | null {
   } catch { return null; }
 }
 
-function appendNoteMarkdown(parent: Node, text: string, checkboxCounter: { value: number }): void {
+function noteTextColors(): Record<string, string> {
+  return { gray: "#6e6e73", red: "#ba3535", orange: "#a85b00", green: "#218044",
+    teal: "#087f83", blue: "#1769aa", violet: "#8051b0" };
+}
+
+function isNoteMarkdownEscaped(text: string, offset: number): boolean {
+  let slashes = 0;
+  while (offset > 0 && text[--offset] === "\\") slashes++;
+  return slashes % 2 === 1;
+}
+
+function unescapeNoteMarkdown(text: string): string {
+  return text.replace(/\\([!-/:-@\[-`{-~])/g, "$1");
+}
+
+type NoteColorSpan = { start: number; openEnd: number; closeStart: number; end: number; color: string };
+
+// Normale Zeilen bilden einen Absatz. Leerzeilen, Listen, Ueberschriften,
+// Zitate und Code begrenzen ihn; deren Steuerzeichen bleiben ausserhalb
+// einer Textformatierung. Vorschau und Editor verwenden dieselben Grenzen.
+function noteMarkdownStructuralPrefix(line: string): number {
+  return line.match(/^([ \t]{0,3}(?:(?:[-+*]|\d+[.)])[ \t]+(?:\[[ xX]\](?:[ \t]+|$))?|#{1,3} |>[ \t]?))/)?.[1].length || 0;
+}
+
+function noteFormatRanges(source: string, start = 0, end = source.length): { start: number; end: number }[] {
+  const blocks: { start: number; end: number; paragraph: boolean }[] = [];
+  let position = 0, codeFence = "";
+  for (const line of source.split("\n")) {
+    const fence = /^```[a-zA-Z0-9_+-]*\s*$/.test(line) ? "```" : line.trim() === "/code" ? "/code" : "";
+    if (fence) {
+      codeFence = codeFence ? "" : fence;
+      position += line.length + 1; continue;
+    }
+    const prefix = noteMarkdownStructuralPrefix(line);
+    if (!codeFence && line.trim() && !/^\s*(?:---|___|\*\*\*)\s*$/.test(line)) {
+      const previous = blocks[blocks.length - 1];
+      if (!prefix && previous?.paragraph && previous.end + 1 === position) previous.end = position + line.length;
+      else blocks.push({ start: position + prefix, end: position + line.length, paragraph: !prefix });
+    }
+    position += line.length + 1;
+  }
+  return blocks.flatMap(block => {
+    const from = Math.max(start, block.start), to = Math.min(end, block.end);
+    if (to <= from) return [];
+    const text = source.slice(from, to);
+    const leading = text.length - text.trimStart().length, trailing = text.trimEnd().length;
+    return trailing > leading ? [{ start: from + leading, end: from + trailing }] : [];
+  });
+}
+
+function noteColorSpans(source: string): NoteColorSpan[] {
+  const spans: NoteColorSpan[] = [];
+  for (const block of noteFormatRanges(source)) {
+    const text = source.slice(block.start, block.end);
+    const stack: { start: number; openEnd: number; color: string }[] = [];
+    const tokens = /`[^`]*`|\[color=(gray|red|orange|green|teal|blue|violet)\]|\[\/color\]/g;
+    let token: RegExpExecArray | null;
+    while ((token = tokens.exec(text))) {
+      if (isNoteMarkdownEscaped(text, token.index)) {
+        if (token[0][0] === "`") tokens.lastIndex = token.index + 1;
+        continue;
+      }
+      if (token[0][0] === "`") continue;
+      if (token[1]) stack.push({ start: block.start + token.index, openEnd: block.start + tokens.lastIndex, color: token[1] });
+      else {
+        const opening = stack.pop();
+        if (opening) spans.push({ ...opening, closeStart: block.start + token.index, end: block.start + tokens.lastIndex });
+      }
+    }
+  }
+  return spans;
+}
+
+function applyNoteTextColor(color: string): void {
+  if (color !== "default" && !Object.prototype.hasOwnProperty.call(noteTextColors(), color)) return;
+  const editor = document.getElementById("note-content");
+  if (!editor || !noteMarkdownEditing) return;
+  const chosen = getNoteEditorSelection(editor);
+  if (!chosen || chosen.start === chosen.end) return;
+  let source = getEditorText("note-content");
+  const lines = noteFormatRanges(source, chosen.start, chosen.end);
+  const originalSource = source;
+  let selectionStart = chosen.start, selectionEnd = chosen.end, processed = false;
+  for (const line of lines.reverse()) {
+    const spans = noteColorSpans(source);
+    const tags = spans.flatMap(span => [
+      { start: span.start, end: span.openEnd }, { start: span.closeStart, end: span.end }
+    ]);
+    // Eine halb markierte Steuersequenz unveraendert lassen.
+    if (tags.some(tag => (tag.start < line.start && line.start < tag.end) ||
+        (tag.start < line.end && line.end < tag.end))) continue;
+    const left = spans.filter(span => span.openEnd <= line.start && span.closeStart >= line.start)
+      .sort((a, b) => a.start - b.start);
+    const right = spans.filter(span => span.openEnd <= line.end && span.closeStart >= line.end)
+      .sort((a, b) => a.start - b.start);
+    let body = source.slice(line.start, line.end);
+    for (const tag of tags.filter(tag => tag.start >= line.start && tag.end <= line.end).sort((a, b) => b.start - a.start)) {
+      body = body.slice(0, tag.start - line.start) + body.slice(tag.end - line.start);
+    }
+    const open = color === "default" ? "" : "[color=" + color + "]";
+    const close = color === "default" ? "" : "[/color]";
+    const prefix = source.slice(0, line.start) + "[/color]".repeat(left.length) + open;
+    let updated = prefix + body + close + right.map(span => "[color=" + span.color + "]").join("") + source.slice(line.end);
+    let from = prefix.length, to = from + body.length;
+    // Beim Umfaerben einer ganzen Passage entstehen leere alte Huellen.
+    const empty = /\[color=(gray|red|orange|green|teal|blue|violet)\]\[\/color\]/;
+    let match: RegExpExecArray | null;
+    while ((match = empty.exec(updated))) {
+      const index = match.index, length = match[0].length;
+      const adjust = (value: number) => value <= index ? value : Math.max(index, value - length);
+      from = adjust(from); to = adjust(to);
+      updated = updated.slice(0, index) + updated.slice(index + length);
+    }
+    const delta = updated.length - source.length;
+    selectionEnd = processed ? selectionEnd + delta : to;
+    processed = true;
+    selectionStart = from;
+    source = updated;
+  }
+  const indicator = document.querySelector<HTMLElement>(".note-format-color-icon");
+  if (indicator) indicator.style.borderBottomColor = color === "default" ? "currentColor" : noteTextColors()[color];
+  if (source === originalSource) return;
+  renderNotePersonHighlights(editor, undefined, source);
+  editor.focus();
+  setNoteEditorCaret(editor, Math.min(source.length, selectionStart));
+  const selection = window.getSelection();
+  const restored = selection?.getRangeAt(0).cloneRange();
+  setNoteEditorCaret(editor, Math.min(source.length, Math.max(selectionStart, selectionEnd)));
+  if (restored && selection?.rangeCount) {
+    const end = selection.getRangeAt(0);
+    restored.setEnd(end.startContainer, end.startOffset);
+    selection.removeAllRanges(); selection.addRange(restored);
+  }
+  scheduleAutosave();
+}
+
+// Office/MicrosoftAjax ersetzt startsWith durch eine aeltere Variante,
+// die das Positionsargument ignoriert. Positionsvergleiche deshalb lokal
+// ausfuehren, ohne die von Office verwendeten Prototypen zu veraendern.
+function noteTextStartsAt(text: string, value: string, offset: number): boolean {
+  return text.slice(offset, offset + value.length) === value;
+}
+
+function noteMarkdownMarkerAt(text: string, offset: number): NoteMarkdownMarker | null {
+  const followingStars = noteTextStartsAt(text, "***", offset)
+    ? /\*+/.exec(text.slice(offset + 3))?.[0].length : 0;
+  if (noteTextStartsAt(text, "***", offset) && followingStars === 2) return "*";
+  if (noteTextStartsAt(text, "**", offset)) return "**";
+  if (noteTextStartsAt(text, "~~", offset)) return "~~";
+  if (noteTextStartsAt(text, "++", offset)) return "++";
+  return text[offset] === "*" ? "*" : null;
+}
+
+// Marker in Code, Bildreferenzen und Link-Adressen sind keine Formatierung.
+function noteMarkdownAtomEnd(text: string, offset: number): number {
+  if (text[offset] === "`") {
+    const closing = text.indexOf("`", offset + 1);
+    if (closing > offset + 1) return closing + 1;
+  }
+  if (text[offset] === "!") {
+    const image = NOTE_IMAGE_REFERENCE.exec(text.slice(offset));
+    if (image?.index === 0) return offset + image[0].length;
+  }
+  if (text[offset] === "[") {
+    const link = /^\[([^\]\n]+)\]\((https?:\/\/[^\s)]+|mailto:[^\s)]+)\)/i.exec(text.slice(offset));
+    if (link && mnSafeNoteLinkUrl(link[2])) return offset + link[0].length;
+  }
+  return offset;
+}
+
+type NoteMarkdownFormatSpan = {
+  start: number; openEnd: number; closeStart: number; end: number; marker: NoteMarkdownMarker
+};
+
+// Dieselben Marker und Grenzen wie die Vorschau auswerten. Farben und
+// andere Formate bleiben dabei eigenstaendige, verschachtelbare Bereiche.
+function noteMarkdownFormatSpans(source: string): NoteMarkdownFormatSpan[] {
+  const result: NoteMarkdownFormatSpan[] = [];
+  const visit = (text: string, base: number): void => {
+    const colors = noteColorSpans(text);
+    for (let cursor = 0; cursor < text.length;) {
+      if (text[cursor] === "\\" && /^[!-/:-@\[-`{-~]$/.test(text[cursor + 1] || "")) { cursor += 2; continue; }
+      const color = colors.find(span => span.start === cursor);
+      if (color) {
+        visit(text.slice(color.openEnd, color.closeStart), base + color.openEnd);
+        cursor = color.end; continue;
+      }
+      const atomEnd = noteMarkdownAtomEnd(text, cursor);
+      if (atomEnd > cursor) { cursor = atomEnd; continue; }
+      const marker = noteMarkdownMarkerAt(text, cursor);
+      if (marker && !(marker === "*" && !noteTextStartsAt(text, "***", cursor) &&
+          (text[cursor - 1] === "*" || text[cursor + 1] === "*"))) {
+        const closing = noteMarkdownMarkerEnd(text, cursor, marker);
+        if (closing > cursor + marker.length) {
+          result.push({ start: base + cursor, openEnd: base + cursor + marker.length,
+            closeStart: base + closing, end: base + closing + marker.length, marker });
+          visit(text.slice(cursor + marker.length, closing), base + cursor + marker.length);
+          cursor = closing + marker.length; continue;
+        }
+      }
+      cursor++;
+    }
+  };
+  for (const block of noteFormatRanges(source)) visit(source.slice(block.start, block.end), block.start);
+  return result;
+}
+
+function noteMarkdownMarkerEnd(text: string, opening: number, marker: NoteMarkdownMarker): number {
+  for (let pos = opening + (noteTextStartsAt(text, "***", opening) ? 3 : marker.length); pos < text.length; pos++) {
+    if (isNoteMarkdownEscaped(text, pos)) continue;
+    const atomEnd = noteMarkdownAtomEnd(text, pos);
+    if (atomEnd > pos) { pos = atomEnd - 1; continue; }
+    if (!noteTextStartsAt(text, marker, pos)) continue;
+    if (marker === "*") {
+      if (text[pos + 1] === "*") continue;
+      let runStart = pos;
+      while (runStart > opening && text[runStart - 1] === "*") runStart--;
+      // Zwei Sterne gehören zum inneren Fettdruck. Bei drei Sternen
+      // schließen die ersten beiden fett und der letzte kursiv.
+      if ((pos - runStart + 1) % 2 === 0) continue;
+    }
+    if (marker === "**" && text[pos + 2] === "*") continue;
+    return pos;
+  }
+  return -1;
+}
+
+type NoteMarkdownRenderOptions = { readOnly?: boolean; imageUrl?: (imageId: string) => string | null };
+
+function appendNoteMarkdown(parent: Node, text: string, checkboxCounter: { value: number }, options: NoteMarkdownRenderOptions = {}): void {
   let cursor = 0;
   let plainStart = 0;
+  const colors = noteColorSpans(text);
   const flushPlain = (end: number) => {
-    if (end > plainStart) parent.appendChild(document.createTextNode(text.slice(plainStart, end)));
+    if (end > plainStart) appendNoteSemanticText(parent, text.slice(plainStart, end));
   };
   while (cursor < text.length) {
     const character = text[cursor];
+    if (character === "\\" && /^[!-/:-@\[-`{-~]$/.test(text[cursor + 1] || "")) {
+      flushPlain(cursor);
+      parent.appendChild(document.createTextNode(text[cursor + 1]));
+      cursor += 2; plainStart = cursor;
+      continue;
+    }
+    const color = colors.find(span => span.start === cursor);
+    if (color) {
+      flushPlain(cursor);
+      const span = document.createElement("span");
+      span.className = "note-text-color";
+      span.dataset.noteColor = color.color;
+      span.style.color = noteTextColors()[color.color];
+      appendNoteMarkdown(span, text.slice(color.openEnd, color.closeStart), checkboxCounter, options);
+      parent.appendChild(span);
+      cursor = color.end; plainStart = cursor;
+      continue;
+    }
     if (character === "□" || character === "☑") {
       flushPlain(cursor);
       const box = document.createElement("span");
@@ -886,22 +1163,23 @@ function appendNoteMarkdown(parent: Node, text: string, checkboxCounter: { value
       plainStart = cursor;
       continue;
     }
-    if (character === "!" && noteImageState) {
+    if (character === "!" && (options.imageUrl || noteImageState)) {
       const match = NOTE_IMAGE_REFERENCE.exec(text.slice(cursor));
       if (match?.index === 0) {
         const imageId = match[2].toLowerCase();
-        const upload = noteImageState.uploads.get(imageId);
-        if (upload || currentMailNotesId) {
+        const upload = options.imageUrl ? undefined : noteImageState?.uploads.get(imageId);
+        const historicalUrl = options.imageUrl?.(imageId);
+        if (options.imageUrl ? historicalUrl : upload || currentMailNotesId) {
           flushPlain(cursor);
           const image = document.createElement("img");
           image.className = "note-markdown-image";
-          image.alt = match[1];
-          image.src = upload
+          image.alt = unescapeNoteMarkdown(match[1]);
+          image.src = historicalUrl || (upload
             ? "data:" + upload.mediaType + ";base64," + upload.dataBase64
             : AgentUrl + "/note/image?" + new URLSearchParams({
                 mailNotesId: currentMailNotesId,
                 imageId
-              }).toString();
+              }).toString());
           checkboxCounter.value += (match[0].match(/[□☑]/g) || []).length;
           parent.appendChild(image);
           cursor += match[0].length;
@@ -921,7 +1199,7 @@ function appendNoteMarkdown(parent: Node, text: string, checkboxCounter: { value
           anchor.href = href;
           anchor.target = "_blank";
           anchor.rel = "noopener noreferrer";
-          anchor.textContent = match[1];
+          anchor.textContent = unescapeNoteMarkdown(match[1]);
           checkboxCounter.value += (match[1].match(/[□☑]/g) || []).length;
           parent.appendChild(anchor);
           cursor += match[0].length;
@@ -947,41 +1225,21 @@ function appendNoteMarkdown(parent: Node, text: string, checkboxCounter: { value
     }
     // Drei Sterne können äußere Kursivschrift mit innerem Fettdruck
     // oder äußeren Fettdruck mit innerer Kursivschrift eröffnen.
-    const followingStars = text.startsWith("***", cursor)
-      ? /\*+/.exec(text.slice(cursor + 3))?.[0].length : 0;
-    const marker = text.startsWith("***", cursor) && followingStars === 2 ? "*"
-      : text.startsWith("**", cursor) ? "**"
-      : text.startsWith("~~", cursor) ? "~~"
-      : text.startsWith("++", cursor) ? "++"
-      : character === "*" ? "*" : null;
+    const marker = noteMarkdownMarkerAt(text, cursor);
     if (marker) {
       // Ein einzelnes * darf nicht Teil eines **-Markers sein.
-      if (marker === "*" && !text.startsWith("***", cursor) &&
+      if (marker === "*" && !noteTextStartsAt(text, "***", cursor) &&
           (text[cursor - 1] === "*" || text[cursor + 1] === "*")) {
         cursor++;
         continue;
       }
-      let closing = -1;
-      for (let pos = cursor + (text.startsWith("***", cursor) ? 3 : marker.length); pos < text.length; pos++) {
-        if (!text.startsWith(marker, pos)) continue;
-        if (marker === "*") {
-          if (text[pos + 1] === "*") continue;
-          let runStart = pos;
-          while (runStart > cursor && text[runStart - 1] === "*") runStart--;
-          // Zwei Sterne gehören zum inneren Fettdruck. Bei drei Sternen
-          // schließen die ersten beiden fett und der letzte kursiv.
-          if ((pos - runStart + 1) % 2 === 0) continue;
-        }
-        if (marker === "**" && text[pos + 2] === "*") continue;
-        closing = pos;
-        break;
-      }
+      const closing = noteMarkdownMarkerEnd(text, cursor, marker);
       if (closing > cursor + marker.length) {
         flushPlain(cursor);
         const tag = marker === "**" ? "strong" : marker === "*" ? "em"
           : marker === "~~" ? "del" : "u";
         const element = document.createElement(tag);
-        appendNoteMarkdown(element, text.slice(cursor + marker.length, closing), checkboxCounter);
+        appendNoteMarkdown(element, text.slice(cursor + marker.length, closing), checkboxCounter, options);
         parent.appendChild(element);
         cursor = closing + marker.length;
         plainStart = cursor;
@@ -1028,16 +1286,99 @@ function traceNoteMarkdownRender(view: HTMLElement, source: string): void {
   window.requestAnimationFrame(() => report("frame"));
 }
 
+// Aufgaben bleiben als portabler Markdown-Text gespeichert; nur die Ansicht
+// verwendet dieselben Kaestchen wie die bisherigen Unicode-Checkboxen.
+function setupNoteMarkdownViewEvents(editor: HTMLElement, markdownView: HTMLElement): void {
+  markdownView.addEventListener("paste", (event) => pasteNoteImage(event, editor));
+  markdownView.addEventListener("click", (event) => {
+    const checkbox = event.target instanceof Element
+      ? event.target.closest<HTMLElement>(".note-markdown-checkbox") : null;
+    if (checkbox) {
+      if (checkbox.dataset.taskOffset !== undefined) {
+        event.preventDefault();
+        // Ein Doppelklick darf die Aufgabe nicht sofort wieder oeffnen.
+        if (event.detail <= 1) toggleNotePreviewCheckbox(checkbox);
+      }
+      return;
+    }
+    if (event.target instanceof Element && event.target.closest("a.note-markdown-link")) return;
+    showNoteMarkdownEditor();
+  });
+  markdownView.addEventListener("dblclick", (event) => {
+    const checkbox = event.target instanceof Element
+      ? event.target.closest<HTMLElement>(".note-markdown-checkbox") : null;
+    if (!checkbox) return;
+    event.preventDefault();
+    if (checkbox.dataset.taskOffset === undefined) toggleNotePreviewCheckbox(checkbox);
+  });
+  markdownView.addEventListener("keydown", (event) => {
+    const checkbox = event.target instanceof HTMLElement
+      ? event.target.closest<HTMLElement>(".note-markdown-task-checkbox") : null;
+    if (!checkbox || ![" ", "Enter"].includes(event.key)) return;
+    event.preventDefault();
+    if (!event.repeat && toggleNotePreviewCheckbox(checkbox)) {
+      // Die Vorschau wird nach jedem Toggle neu aufgebaut.
+      markdownView.querySelector<HTMLElement>('[data-task-offset="' + checkbox.dataset.taskOffset + '"]')?.focus();
+    }
+  });
+}
+
+function createNoteTaskCheckbox(checked: boolean, sourceOffset: number, readOnly = false): HTMLElement {
+  const box = document.createElement("span");
+  box.className = "note-markdown-checkbox" + (readOnly ? "" : " note-markdown-task-checkbox");
+  box.textContent = checked ? "☑" : "□";
+  box.dataset.taskOffset = String(sourceOffset);
+  box.dataset.noteSequence = String(itemChangeSequence);
+  box.setAttribute("role", "checkbox");
+  box.setAttribute("aria-checked", String(checked));
+  box.setAttribute("aria-label", checked ? "Aufgabe wieder öffnen" : "Aufgabe abhaken");
+  if (readOnly) { box.setAttribute("aria-disabled", "true");box.setAttribute("aria-label", checked ? "Aufgabe erledigt" : "Aufgabe offen"); }
+  else box.tabIndex = 0;
+  return box;
+}
+
+function toggleNotePreviewCheckbox(checkbox: HTMLElement): boolean {
+  const source = getEditorText("note-content");
+  let updated = source;
+  if (checkbox.dataset.taskOffset !== undefined) {
+    if (checkbox.dataset.noteSequence !== String(itemChangeSequence)) return false;
+    const offset = Number(checkbox.dataset.taskOffset);
+    if (!Number.isInteger(offset) || offset < 1 ||
+        source[offset - 1] !== "[" || source[offset + 1] !== "]" ||
+        !/^[ xX]$/.test(source[offset] || "")) return false;
+    updated = source.slice(0, offset) + (source[offset] === " " ? "x" : " ") + source.slice(offset + 1);
+  } else {
+    const ordinal = Number(checkbox.dataset.checkboxIndex);
+    if (!Number.isInteger(ordinal) || ordinal < 0) return false;
+    let found = -1;
+    updated = source.replace(/[□☑]/g, character => {
+      found++;
+      return found === ordinal ? (character === "□" ? "☑" : "□") : character;
+    });
+  }
+  if (updated === source) return false;
+  setEditorText("note-content", updated);
+  scheduleAutosave();
+  return true;
+}
+
 function renderNoteMarkdownView(source = getEditorText("note-content")): void {
   const view = document.getElementById("note-markdown-view");
   if (!view || noteMarkdownEditing) return;
-  view.replaceChildren();
+  renderNoteMarkdownInto(view, source);
+  traceNoteMarkdownRender(view, source);
+}
+
+function renderNoteMarkdownInto(view: HTMLElement, source: string, options: NoteMarkdownRenderOptions = {}): void {
   if (!source) {
     view.textContent = "Für diese E-Mail existiert noch keine Notiz.";
     view.classList.add("note-markdown-empty");
     return;
   }
   view.classList.remove("note-markdown-empty");
+  // Erst vollstaendig abseits des sichtbaren WebView-DOM aufbauen.
+  // Keine Zwischenzustaende mit teilweise eingefuegten Markdown-Zeilen.
+  const rendered = document.createDocumentFragment();
   const checkboxCounter = { value: 0 };
   const lines = source.split("\n");
   let inCode = false;
@@ -1053,11 +1394,23 @@ function renderNoteMarkdownView(source = getEditorText("note-content")): void {
     // Checkbox-Indizes muessen auch ueber Codebloecke hinweg stabil bleiben.
     checkboxCounter.value += (content.match(/[□☑]/g) || []).length;
     pre.appendChild(code);
-    view.appendChild(pre);
+    rendered.appendChild(pre);
     codeLines = [];
     codeLanguage = "";
   };
+  let paragraphLines: string[] = [];
+  const appendParagraph = () => {
+    if (!paragraphLines.length) return;
+    const paragraph = document.createElement("div");
+    paragraph.className = "note-markdown-line note-markdown-paragraph";
+    appendNoteMarkdown(paragraph, paragraphLines.join("\n"), checkboxCounter, options);
+    rendered.appendChild(paragraph);
+    paragraphLines = [];
+  };
+  let sourceOffset = 0;
   for (const line of lines) {
+    const lineOffset = sourceOffset;
+    sourceOffset += line.length + 1;
     const fence = line.match(/^```([a-zA-Z0-9_+-]*)\s*$/);
     const slashFence = line.trim() === "/code";
     if (inCode) {
@@ -1066,40 +1419,54 @@ function renderNoteMarkdownView(source = getEditorText("note-content")): void {
       continue;
     }
     if (slashFence || fence) {
+      appendParagraph();
       inCode = true;
       codeLanguage = fence?.[1] || "";
       continue;
     }
     const row = document.createElement("div");
     row.className = "note-markdown-line";
-    const heading = line.match(/^(#{1,3}) (.+)$/);
-    const quote = line.match(/^> ?(.*)$/);
-    const unordered = line.match(/^[-*] (.+)$/);
-    const ordered = line.match(/^(\d+)\. (.+)$/);
-    if (heading) {
+    const task = line.match(/^([ \t]{0,3}(?:[-+*]|\d+[.)])[ \t]+)\[([ xX])\](?:[ \t]+(.*)|$)/);
+    const heading = line.match(/^[ \t]{0,3}(#{1,3}) (.+)$/);
+    const quote = line.match(/^[ \t]{0,3}> ?(.*)$/);
+    const unordered = line.match(/^[ \t]{0,3}[-+*] (.+)$/);
+    const ordered = line.match(/^[ \t]{0,3}(\d+)[.)] (.+)$/);
+    const rule = /^\s*(?:---|___|\*\*\*)\s*$/.test(line);
+    if (line.trim() && !task && !heading && !quote && !unordered && !ordered && !rule) {
+      paragraphLines.push(line);
+      continue;
+    }
+    appendParagraph();
+    if (task) {
+      row.classList.add("note-markdown-task");
+      row.appendChild(createNoteTaskCheckbox(task[2] !== " ", lineOffset + task[1].length + 1, options.readOnly));
+      row.appendChild(document.createTextNode(" "));
+      appendNoteMarkdown(row, task[3] || "", checkboxCounter, options);
+    } else if (heading) {
       row.classList.add("note-markdown-heading", `note-markdown-h${heading[1].length}`);
-      appendNoteMarkdown(row, heading[2], checkboxCounter);
-    } else if (/^\s*(?:---|___|\*\*\*)\s*$/.test(line)) {
+      appendNoteMarkdown(row, heading[2], checkboxCounter, options);
+    } else if (rule) {
       row.classList.add("note-markdown-rule");
       row.appendChild(document.createElement("hr"));
     } else if (quote) {
       row.classList.add("note-markdown-quote");
-      appendNoteMarkdown(row, quote[1], checkboxCounter);
+      appendNoteMarkdown(row, quote[1], checkboxCounter, options);
     } else if (unordered || ordered) {
       row.classList.add("note-markdown-list");
       const prefix = document.createElement("span");
       prefix.className = "note-markdown-list-marker";
       prefix.textContent = ordered ? `${ordered[1]}.` : "•";
       row.appendChild(prefix);
-      appendNoteMarkdown(row, (ordered || unordered)![2] || unordered![1], checkboxCounter);
+      appendNoteMarkdown(row, (ordered || unordered)![2] || unordered![1], checkboxCounter, options);
     } else {
-      appendNoteMarkdown(row, line, checkboxCounter);
+      appendNoteMarkdown(row, line, checkboxCounter, options);
     }
-    view.appendChild(row);
+    rendered.appendChild(row);
   }
+  appendParagraph();
   // Unvollstaendiger Codeblock bleibt sichtbar, statt Inhalt zu verlieren.
   if (inCode) appendCode();
-  traceNoteMarkdownRender(view, source);
+  view.replaceChildren(rendered);
 }
 
 function showNoteMarkdownEditor(): void {
@@ -1124,7 +1491,9 @@ function showNoteMarkdownView(): void {
   // Den Klartext vor dem Ausblenden erfassen und normalisieren. Versteckte
   // contenteditables liefern je nach WebView kein verlaessliches innerText.
   const source = getEditorText("note-content");
-  renderNotePersonHighlights(editor, undefined, source);
+  if (!Array.from(pendingNoteAutocomplete).some(job => job.editor === editor && job.sequence === itemChangeSequence)) {
+    renderNotePersonHighlights(editor, undefined, source);
+  }
   noteMarkdownEditing = false;
   renderNoteMarkdownView(source);
   editor.hidden = true;
@@ -1139,132 +1508,135 @@ function mnMarkdownDiag(stage: string, data: Record<string, unknown>): void {
 }
 
 function applyNoteMarkdownFormat(marker: NoteMarkdownMarker): void {
-  const editor = document.getElementById("note-content") as HTMLElement | null;
+  const editor = document.getElementById("note-content");
   const selection = window.getSelection();
-  if (!editor || !selection || selection.rangeCount === 0 || selection.isCollapsed) {
-    mnMarkdownDiag("skip-selection", { marker, hasEditor: !!editor, collapsed: selection?.isCollapsed ?? null });
-    return;
+  if (!editor || !selection || !noteMarkdownEditing) return;
+  const chosen = getNoteEditorSelection(editor);
+  if (!chosen || chosen.start === chosen.end) return;
+  let source = getEditorText("note-content");
+  const blocks = noteFormatRanges(source, chosen.start, chosen.end);
+  const formats = noteMarkdownFormatSpans(source);
+  const target = formats.filter(span => span.marker === marker);
+  const tokens = target.flatMap(span => [
+    { start: span.start, end: span.openEnd }, { start: span.closeStart, end: span.end }
+  ]);
+  const metadata = new Uint8Array(source.length), covered = new Uint8Array(source.length);
+  for (const span of [...formats, ...noteColorSpans(source)]) {
+    metadata.fill(1, span.start, span.openEnd); metadata.fill(1, span.closeStart, span.end);
   }
-  const range = selection.getRangeAt(0);
-  if (!editor.contains(range.commonAncestorContainer)) {
-    mnMarkdownDiag("skip-outside", { marker });
-    return;
-  }
-  const selected = range.toString();
-  if (!selected || selected.includes("\n")) {
-    mnMarkdownDiag("skip-text", { marker, length: selected.length, multiline: selected.includes("\n") });
-    return;
-  }
-
-  // Die Editor-Hervorhebung kann den Text auf mehrere DOM-Textknoten
-  // verteilen. Deshalb Marker anhand der Textposition suchen, nicht nur
-  // innerhalb von startContainer/endContainer.
-  const walker = document.createTreeWalker(editor, NodeFilter.SHOW_TEXT);
-  const nodes: Text[] = [];
-  let current: Node | null;
-  while ((current = walker.nextNode())) nodes.push(current as Text);
-  const source = nodes.map(node => node.data).join("");
-  const prefix = document.createRange();
-  prefix.selectNodeContents(editor);
-  prefix.setEnd(range.startContainer, range.startOffset);
-  const start = prefix.toString().length;
-  const end = start + selected.length;
-  // Nicht auf Verdacht bearbeiten, falls der Browser Zeilenumbrueche anders
-  // als die DOM-Textknoten zaehlt.
-  if (source.slice(start, end) !== selected) {
-    mnMarkdownDiag("skip-offset", { marker, start, end, selectionLength: selected.length,
-      sourceLength: source.length, startNode: range.startContainer.nodeName,
-      endNode: range.endContainer.nodeName });
-    return;
-  }
-
-  // Verschachtelte Marker duerfen zwischen Auswahl und Zielmarker liegen,
-  // z. B. ++~~Text~~++: Ctrl+U entfernt nur die aeusseren ++.
-  // Nur direkt angrenzende Markerketten betrachten; explizit mitmarkierte
-  // Steuerzeichen bleiben weiterhin Teil der Auswahl.
-  const isMarkerChar = (ch: string): boolean => ch === "*" || ch === "~" || ch === "+";
-  let left = start;
-  while (left > 0 && isMarkerChar(source[left - 1])) left--;
-  let right = end;
-  while (right < source.length && isMarkerChar(source[right])) right++;
-  const before = source.slice(left, start);
-  const after = source.slice(end, right);
-
-  // Die Marker muessen korrekt ineinander verschachtelt sein. Dadurch wird
-  // weder eine andere Formatierung noch eine unpassende Zeichenfolge entfernt.
-  const tokens = (value: string): NoteMarkdownMarker[] | null => {
-    const result: NoteMarkdownMarker[] = [];
-    for (let i = 0; i < value.length;) {
-      const token: NoteMarkdownMarker | null =
-        value.startsWith("**", i) ? "**" :
-        value.startsWith("~~", i) ? "~~" :
-        value.startsWith("++", i) ? "++" :
-        value[i] === "*" ? "*" : null;
-      if (!token) return null;
-      result.push(token);
-      i += token.length;
+  for (const span of target) covered.fill(1, span.openEnd, span.closeStart);
+  let visible = false, remove = true;
+  for (const block of blocks) {
+    for (let index = block.start; index < block.end; index++) {
+      if (metadata[index] || /\s/.test(source[index])) continue;
+      visible = true;
+      if (!covered[index]) remove = false;
     }
-    return result;
-  };
-  const opening = tokens(before);
-  // Schliessende Marker anhand der Oeffnungsmarker spiegeln.
-  // *** ist mehrdeutig: unabhaengiges Tokenisieren beider Seiten
-  // zerlegt es sonst unterschiedlich und verhindert das Toggle.
-  const closing = opening ? [...opening].reverse() : null;
-  const nested = closing !== null && after === closing.join("");
-  const targetIndex = nested && opening ? opening.indexOf(marker) : -1;
-  const wrapped = targetIndex >= 0;
-  mnMarkdownDiag("toggle", { marker, start, end, selectedLength: selected.length,
-    startNode: range.startContainer.nodeName, endNode: range.endContainer.nodeName,
-    startOffset: range.startOffset, endOffset: range.endOffset,
-    before, after, opening, closing, nested, targetIndex,
-    decision: wrapped ? "REMOVE" : "ADD" });
-  const from = wrapped ? left : start;
-  const to = wrapped ? right : end;
-  let replacement: string;
-  let innerStart: number;
-  if (wrapped && opening && closing) {
-    const keepOpening = opening.filter((_, index) => index !== targetIndex).join("");
-    const keepClosing = closing.filter((_, index) => index !== closing.length - 1 - targetIndex).join("");
-    replacement = keepOpening + selected + keepClosing;
-    innerStart = keepOpening.length;
-  } else {
-    replacement = marker + selected + marker;
-    innerStart = marker.length;
   }
-
-  const boundary = (offset: number): { node: Text; offset: number } | null => {
-    let remaining = offset;
-    for (const node of nodes) {
-      if (remaining <= node.length) return { node, offset: remaining };
-      remaining -= node.length;
+  if (!visible) return;
+  const metadataOnly = (start: number, end: number): boolean => {
+    for (let index = start; index < end; index++) {
+      if (!metadata[index] && !/\s/.test(source[index])) return false;
     }
-    return null;
+    return true;
   };
-  const first = boundary(from);
-  const last = boundary(to);
-  if (!first || !last) {
-    mnMarkdownDiag("skip-boundary", { marker, from, to, sourceLength: source.length });
-    return;
+  let restoredStart = chosen.start, restoredEnd = chosen.end, processed = false;
+  for (const block of blocks.reverse()) {
+    let from = block.start, to = block.end, expanded = true;
+    // Ganze formatierte Passagen mitsamt deren Zielmarkern erfassen, auch
+    // wenn Farb- oder andere Formatmarker zwischen Text und Zielmarker liegen.
+    while (expanded) {
+      expanded = false;
+      for (const span of target) {
+        if (span.openEnd <= from && from <= span.closeStart && metadataOnly(span.openEnd, from)) {
+          from = span.start; expanded = true;
+        }
+        if (span.openEnd <= to && to <= span.closeStart && metadataOnly(to, span.closeStart)) {
+          to = span.end; expanded = true;
+        }
+      }
+    }
+    if (!remove) {
+      // Direkt benachbarte gleich formatierte Bereiche verbinden, statt
+      // mehrdeutige Ketten wie **alt****neu** entstehen zu lassen.
+      const before = target.find(span => span.end === from);
+      const after = target.find(span => span.start === to);
+      if (before) from = before.closeStart;
+      if (after) to = after.openEnd;
+    }
+    const tags = formats.flatMap(span => [
+      { start: span.start, end: span.openEnd }, { start: span.closeStart, end: span.end }
+    ]);
+    if (tags.some(tag => (tag.start < from && from < tag.end) || (tag.start < to && to < tag.end))) continue;
+    const left = target.filter(span => span.openEnd <= from && span.closeStart >= from);
+    const right = target.filter(span => span.openEnd <= to && span.closeStart >= to);
+    let body = source.slice(from, to);
+    for (const token of tokens.filter(token => token.start >= from && token.end <= to).sort((a, b) => b.start - a.start)) {
+      body = body.slice(0, token.start - from) + body.slice(token.end - from);
+    }
+    const opening = remove ? marker.repeat(left.length) : left.length ? "" : marker;
+    const closing = remove ? marker.repeat(right.length) : right.length ? "" : marker;
+    const prefix = source.slice(0, from) + opening;
+    const updated = prefix + body + closing + source.slice(to);
+    const delta = updated.length - source.length;
+    restoredStart = prefix.length;
+    restoredEnd = processed ? restoredEnd + delta : restoredStart + body.length;
+    processed = true;
+    source = updated;
   }
-  const editRange = document.createRange();
-  editRange.setStart(first.node, first.offset);
-  editRange.setEnd(last.node, last.offset);
-  editRange.deleteContents();
-  const inserted = document.createTextNode(replacement);
-  editRange.insertNode(inserted);
-  const restored = document.createRange();
-  restored.setStart(inserted, innerStart);
-  restored.setEnd(inserted, innerStart + selected.length);
-  selection.removeAllRanges();
-  selection.addRange(restored);
-  mnMarkdownDiag("applied", { marker, decision: wrapped ? "REMOVE" : "ADD",
-    replacementLength: replacement.length, selectionLength: selected.length });
+  if (!processed || source === getEditorText("note-content")) return;
+  renderNotePersonHighlights(editor, undefined, source);
+  editor.focus();
+  setNoteEditorCaret(editor, restoredStart);
+  const range = selection.getRangeAt(0).cloneRange();
+  setNoteEditorCaret(editor, restoredEnd);
+  const last = selection.getRangeAt(0);
+  range.setEnd(last.startContainer, last.startOffset);
+  selection.removeAllRanges(); selection.addRange(range);
+  mnMarkdownDiag("rewrite", { marker, remove, blocks: blocks.length });
   scheduleAutosave();
 }
 
 // Die Toolbar verwendet dieselbe Toggle-Funktion wie die Tastatur.
 // Keine Eingriffe in den Editor waehrend des Tippens.
+function setNoteToolSelection(editor: HTMLElement, start: number, end = start): void {
+  editor.focus();
+  setNoteEditorCaret(editor, start);
+  const selection = window.getSelection();
+  if (!selection?.rangeCount) return;
+  const range = selection.getRangeAt(0).cloneRange();
+  setNoteEditorCaret(editor, end);
+  const last = selection.getRangeAt(0);
+  range.setEnd(last.startContainer, last.startOffset);
+  selection.removeAllRanges(); selection.addRange(range);
+}
+
+function applyNoteTaskList(checked: boolean): void {
+  applyNoteListStyle(checked ? "done" : "open");
+}
+
+function applyNoteMarkdownEscape(): void {
+  const editor = document.getElementById("note-content");
+  if (!editor || !noteMarkdownEditing) return;
+  const selected = getNoteEditorSelection(editor);
+  if (!selected || selected.start === selected.end) return;
+  const source = getEditorText("note-content"), text = source.slice(selected.start, selected.end);
+  const punctuation = /^[!-/:-@\[-`{-~]$/;
+  const tokens: { value: string; escaped: boolean; punctuation: boolean }[] = [];
+  for (let index = 0; index < text.length; index++) {
+    if (text[index] === "\\" && punctuation.test(text[index + 1] || "")) {
+      tokens.push({ value: text[++index], escaped: true, punctuation: true });
+    } else tokens.push({ value: text[index], escaped: false, punctuation: punctuation.test(text[index]) });
+  }
+  const marks = tokens.filter(token => token.punctuation);
+  if (!marks.length) return;
+  const remove = marks.every(token => token.escaped);
+  const body = tokens.map(token => (token.punctuation && !remove ? "\\" : "") + token.value).join("");
+  renderNotePersonHighlights(editor, undefined, source.slice(0, selected.start) + body + source.slice(selected.end));
+  setNoteToolSelection(editor, selected.start, selected.start + body.length);
+  scheduleAutosave();
+}
+
 function setupNoteFormatToolbar(editor: HTMLElement): void {
   const toolbar = document.getElementById("note-format-toolbar") as HTMLElement | null;
   if (!toolbar) return;
@@ -1273,6 +1645,12 @@ function setupNoteFormatToolbar(editor: HTMLElement): void {
   document.body.appendChild(toolbar);
   const headingToggle = document.getElementById("note-format-heading-toggle") as HTMLButtonElement | null;
   const headingMenu = document.getElementById("note-format-heading-menu") as HTMLElement | null;
+  const colorToggle = document.getElementById("note-format-color-toggle");
+  const colorMenu = document.getElementById("note-format-color-menu");
+  const closeColor = (): void => {
+    if (colorMenu) colorMenu.hidden = true;
+    colorToggle?.setAttribute("aria-expanded", "false");
+  };
   const closeHeading = (): void => {
     if (headingMenu) headingMenu.hidden = true;
     if (headingToggle) headingToggle.setAttribute("aria-expanded", "false");
@@ -1283,12 +1661,14 @@ function setupNoteFormatToolbar(editor: HTMLElement): void {
         !editor.contains(selection.getRangeAt(0).commonAncestorContainer) ||
         !selection.toString().trim()) {
       toolbar.hidden = true;
-      closeHeading();
+      closeHeading(); closeColor();
       return;
     }
     const range = selection.getRangeAt(0);
+    const imageButton = toolbar.querySelector<HTMLButtonElement>("[data-md-image]");
+    if (imageButton) imageButton.disabled = !noteImageState || autosaveSuppressed;
     const rect = range.getBoundingClientRect();
-    if (!rect.width && !rect.height) { toolbar.hidden = true; closeHeading(); return; }
+    if (!rect.width && !rect.height) { toolbar.hidden = true; closeHeading(); closeColor(); return; }
     toolbar.hidden = false;
     // Viewport statt Editorgrenzen; niemals die Auswahl ueberlagern.
     const gap = 7;
@@ -1320,22 +1700,40 @@ function setupNoteFormatToolbar(editor: HTMLElement): void {
   headingToggle?.addEventListener("click", (event) => {
     event.stopPropagation();
     if (!headingMenu) return;
+    closeColor();
     headingMenu.hidden = !headingMenu.hidden;
     headingToggle.setAttribute("aria-expanded", String(!headingMenu.hidden));
   });
+  colorToggle?.addEventListener("click", event => {
+    event.stopPropagation();
+    if (!colorMenu) return;
+    closeHeading();
+    colorMenu.hidden = !colorMenu.hidden;
+    colorToggle.setAttribute("aria-expanded", String(!colorMenu.hidden));
+  });
   toolbar.addEventListener("click", (event) => {
     const button = (event.target as Element).closest("button") as HTMLButtonElement | null;
-    if (!button || button === headingToggle) return;
+    if (!button || button === headingToggle || button === colorToggle) return;
     const marker = button.dataset.mdFormat as NoteMarkdownMarker | undefined;
-    if (marker) applyNoteMarkdownFormat(marker);
+    if (button.disabled) return;
+    if (button.dataset.mdTask) applyNoteTaskList(button.dataset.mdTask === "done");
+    else if (button.dataset.mdEscape) applyNoteMarkdownEscape();
+    else if (button.dataset.mdImage) openNoteImageDialog(editor);
+    else if (button.dataset.mdColor) applyNoteTextColor(button.dataset.mdColor);
+    else if (marker) applyNoteMarkdownFormat(marker);
     else if (button.dataset.mdLink) openNoteMarkdownLinkDialog(editor);
     else if (button.dataset.mdCode) applyNoteMarkdownInlineCode();
     else if (button.dataset.mdBlock) applyNoteMarkdownBlock(button.dataset.mdBlock);
-    closeHeading();
+    closeHeading(); closeColor();
     update();
   });
   document.addEventListener("pointerdown", (event) => {
-    if (!toolbar.contains(event.target as Node)) closeHeading();
+    if (!toolbar.contains(event.target as Node)) { closeHeading(); closeColor(); }
+  });
+  toolbar.addEventListener("keydown", event => {
+    if (event.key === "Escape") {
+      event.preventDefault(); closeHeading(); closeColor(); editor.focus();
+    }
   });
 }
 
@@ -1428,10 +1826,81 @@ function openNoteMarkdownLinkDialog(editor: HTMLElement): void {
   input.focus();
 }
 
-// Blockformatierungen arbeiten auf der gesamten Zeile der Auswahl.
-// Bewusst nur bei einer Auswahl innerhalb eines Textknotens: keine riskante
-// DOM-Neukonstruktion bei Highlight-Spans, Checkboxen oder mehreren Zeilen.
+// Listen verwenden die volle Auswahl; die anderen Blockwerkzeuge arbeiten
+// weiterhin konservativ auf einer einzelnen Textzeile.
+function applyNoteListStyle(kind: "ul" | "ol" | "open" | "done"): void {
+  const editor = document.getElementById("note-content");
+  if (!editor || !noteMarkdownEditing || autosaveSuppressed) return;
+  const chosen = getNoteEditorSelection(editor);
+  if (!chosen) return;
+  const source = getEditorText("note-content");
+  const from = chosen.start === 0 ? 0 : source.lastIndexOf("\n", chosen.start - 1) + 1;
+  const last = chosen.end > chosen.start && source[chosen.end - 1] === "\n" ? chosen.end - 1 : chosen.end;
+  const newline = source.indexOf("\n", last), to = newline < 0 ? source.length : newline;
+  type Entry = { text: string; start: number; end: number; selected: boolean; kind: string; prefix: number; indent: string };
+  const rows: Entry[] = [];
+  let position = 0, inCode = false;
+  for (const text of source.split("\n")) {
+    const start = position; position += text.length + 1;
+    const fence = /^```[a-zA-Z0-9_+-]*\s*$/.test(text) || text.trim() === "/code";
+    if (fence) inCode = !inCode;
+    const rule = /^\s*(?:---|___|\*\*\*)\s*$/.test(text);
+    const selected = start >= from && start <= to && !inCode && !fence && !rule && Boolean(text.trim() || from === to);
+    const list = text.match(/^([ \t]{0,3})([-+*]|\d+[.)])[ \t]+(?:\[([ xX])\](?:[ \t]+|$))?/);
+    const legacy = text.match(/^([ \t]{0,3})[□☑][ \t]*/);
+    const indent = text.match(/^[ \t]{0,3}/)?.[0] || "";
+    const prefix = list?.[0].length ?? legacy?.[0].length ?? noteMarkdownStructuralPrefix(text);
+    const type = list ? list[3] !== undefined ? "task" : /^\d/.test(list[2]) ? "ol" : "ul"
+      : legacy ? "legacy" : prefix > indent.length ? "block" : "paragraph";
+    const previous = rows[rows.length - 1];
+    // Nur sichtbare, explizite Listenmarker und Absatzgrenzen beginnen einen
+    // neuen Eintrag. Unmarkierter Fliesstext gehoert zum bisherigen Absatz.
+    if (selected && type === "paragraph" && previous?.selected && previous.kind !== "block" && previous.end + 1 === start) {
+      previous.text += "\n" + text; previous.end = start + text.length;
+    } else rows.push({ text, start, end: start + text.length, selected, kind: type,
+      prefix: prefix || indent.length, indent });
+  }
+  const selected = rows.filter(row => row.selected);
+  if (!selected.length) return;
+  const remove = (kind === "ul" || kind === "ol") && selected.every(row => row.kind === kind);
+  const spans = [...noteMarkdownFormatSpans(source), ...noteColorSpans(source)].sort((a, b) => a.start - b.start);
+  const crossing = (offset: number) => spans.filter(span => span.openEnd <= offset && span.closeStart > offset);
+  let number = 0, outputOffset = 0, selectionStart = 0, selectionEnd = 0, seen = false;
+  const updated = rows.map((row, index) => {
+    const separator = index === 0 ? "" : remove && row.selected && rows[index - 1].selected ? "\n\n" : "\n";
+    outputOffset += separator.length;
+    const splitLeft = !remove && index > 0 && (row.selected || rows[index - 1].selected);
+    const splitRight = !remove && index + 1 < rows.length && (row.selected || rows[index + 1].selected);
+    const opening = splitLeft ? crossing(row.start - 1).map(span => source.slice(span.start, span.openEnd)).join("") : "";
+    const closing = splitRight ? crossing(row.end).reverse().map(span => source.slice(span.closeStart, span.end)).join("") : "";
+    let value = opening + row.text + closing;
+    if (row.selected) {
+      const body = row.text.slice(row.prefix).replace(/[ \t]*\r?\n[ \t]*/g, " ");
+      let prefix = remove ? "" : kind === "ul" ? "- " : kind === "ol" ? String(++number) + ". " : kind === "done" ? "- [x] " : "- [ ] ";
+      if ((kind === "open" || kind === "done") && row.kind === "task") {
+        prefix = row.text.slice(row.indent.length, row.prefix).replace(/\[[ xX]\]/, kind === "done" ? "[x]" : "[ ]");
+      }
+      value = row.indent + prefix + opening + body + closing;
+      if (!seen) selectionStart = outputOffset;
+      selectionEnd = outputOffset + value.length;
+      seen = true;
+    }
+    outputOffset += value.length;
+    return separator + value;
+  }).join("");
+  if (updated === source) return;
+  renderNotePersonHighlights(editor, undefined, updated);
+  if (chosen.start === chosen.end) setNoteToolSelection(editor, selectionEnd);
+  else setNoteToolSelection(editor, selectionStart, selectionEnd);
+  scheduleAutosave();
+}
+
+function applyNoteMarkdownList(kind: "ul" | "ol"): void {
+  applyNoteListStyle(kind);
+}
+
 function applyNoteMarkdownBlock(kind: string): void {
+  if (kind === "ul" || kind === "ol") { applyNoteMarkdownList(kind); return; }
   const editor = document.getElementById("note-content") as HTMLElement | null;
   const selection = window.getSelection();
   if (!editor || !selection || selection.isCollapsed || !selection.rangeCount) return;
@@ -1461,12 +1930,6 @@ function applyNoteMarkdownBlock(kind: string): void {
     const prefix = "#".repeat(Number(kind[1])) + " ";
     replacement = line.startsWith(prefix) ? line.slice(prefix.length)
       : prefix + line.replace(knownPrefix, "");
-  } else if (kind === "ul") {
-    replacement = /^[-*] /.test(line) ? line.replace(/^[-*] /, "")
-      : "- " + line.replace(/^(?:\d+\. |> ?)/, "");
-  } else if (kind === "ol") {
-    replacement = /^\d+\. /.test(line) ? line.replace(/^\d+\. /, "")
-      : "1. " + line.replace(/^(?:[-*] |> ?)/, "");
   } else if (kind === "quote") {
     replacement = /^> ?/.test(line) ? line.replace(/^> ?/, "") : "> " + line;
   } else if (kind === "codeblock") {
@@ -1597,20 +2060,10 @@ function setupButtons() {
     }
   });
   document.querySelectorAll<HTMLButtonElement>("[data-reminder-filter]").forEach(button => {
-    button.addEventListener("click", () => {
-      reminderFilterState = button.dataset.reminderFilter || "active";
-      dueFilterActive = reminderFilterState !== "off";
-      document.getElementById("reminder-filter-panel")!.hidden = true;
-      document.getElementById("btn-due")?.setAttribute("aria-expanded", "false");
-      document.querySelectorAll("[data-reminder-filter]").forEach(option =>
-        option.setAttribute("aria-checked", String(option === button)));
-      const summary = document.getElementById("reminder-filter-summary");
-      if (summary) summary.textContent = dueFilterActive ? button.textContent!.trim() : "";
-      document.getElementById("reminder-filter-summary")?.setAttribute("data-state", reminderFilterState);
-      updateNoteWorkflowUI();
-      void refreshSearchForCurrentState();
-    });
+    button.addEventListener("click", () => selectReminderFilter(button.dataset.reminderFilter || "active"));
   });
+  document.getElementById("reminder-due-action")?.addEventListener("click", showAllDueReminders);
+
 
   const btnAddLink =
     document.getElementById("btn-add-link");
@@ -1666,29 +2119,7 @@ function setupButtons() {
     setupNoteFormatToolbar(noteContent);
     const markdownView = document.getElementById("note-markdown-view");
     if (markdownView) {
-      markdownView.addEventListener("paste", (event) => pasteNoteImage(event, noteContent));
-      markdownView.addEventListener("click", (event) => {
-        if (event.target instanceof Element && event.target.closest(".note-markdown-checkbox")) return;
-        if (event.target instanceof Element && event.target.closest("a.note-markdown-link")) return;
-        showNoteMarkdownEditor();
-      });
-      markdownView.addEventListener("dblclick", (event) => {
-        const checkbox = event.target instanceof Element
-          ? event.target.closest(".note-markdown-checkbox") as HTMLElement | null : null;
-        if (!checkbox) return;
-        event.preventDefault();
-        const ordinal = Number(checkbox.dataset.checkboxIndex);
-        const source = getEditorText("note-content");
-        let found = -1;
-        const updated = source.replace(/[□☑]/g, (character) => {
-          found++;
-          return found === ordinal ? (character === "□" ? "☑" : "□") : character;
-        });
-        if (updated !== source) {
-          setEditorText("note-content", updated);
-          scheduleAutosave();
-        }
-      });
+      setupNoteMarkdownViewEvents(noteContent, markdownView);
     }
     showNoteMarkdownView();
     let autocompleteTimer: number | undefined;
@@ -1704,15 +2135,14 @@ function setupButtons() {
         autocompleteTimer = undefined;
         mnAutocompleteDiag("timer-fired");
         const started = performance.now();
+        syncNotePersonHighlights(noteContent, document.activeElement === noteContent);
         void updateNoteAutocomplete(noteContent).finally(() => mnPerfLog("autocomplete async", performance.now() - started));
       }, 60);
     };
 
-    // Personennamen waehrend der Eingabe nicht selbst manipulieren.
-    // Insbesondere kein preventDefault()/Textknoten-Anhaengen am Rand
-    // eines bereits hervorgehobenen Tokens: WebKit verarbeitet die
-    // Eingabe nativ, ohne dass ein Zeichen doppelt eingefuegt wird.
-    // Die Hervorhebung wird erst bei Abschluss aktualisiert.
+    // WebKit verarbeitet die Texteingabe nativ. Hinterlegungen werden nach
+    // einer kurzen Tipp-Pause abgeglichen; unveränderte Token bleiben im DOM.
+    // Laufende Autocomplete-Ergänzungen behalten dabei ihre Verankerung.
 
     // Checkbox: nur das unmittelbar vor dem Caret stehende '[' ersetzen.
     // Kein innerText, kein kompletter DOM-Rewrite im Tastatur-Hotpath.
@@ -1726,8 +2156,9 @@ function setupButtons() {
       const offset = range.startOffset;
       if (offset < 1 || node.data.charAt(offset - 1) !== "[") return;
       event.preventDefault();
-      node.replaceData(offset - 1, 1, "□");
-      range.setStart(node, offset);
+      const taskPrefix = /(?:^|\n)[ \t]{0,3}(?:[-+*]|\d+[.)])[ \t]+\[$/.test(node.data.slice(0, offset));
+      node.replaceData(offset - 1, 1, taskPrefix ? "[ ]" : "□");
+      range.setStart(node, offset + (taskPrefix ? 2 : 0));
       range.collapse(true);
       selection.removeAllRanges();
       selection.addRange(range);
@@ -1750,8 +2181,8 @@ function setupButtons() {
       scheduleAutosave();
       scheduleAutocompleteUpdate();
 
-      // Während des Tippens niemals Personen-Spans neu aufbauen.
-      // Nur ein ausdruecklicher neuer Marker beendet den vorherigen Namen.
+      // Im synchronen Input-Pfad nur neue Marker abschließen. Der weitere
+      // Abgleich der Hinterlegung erfolgt nach der kurzen Tipp-Pause.
       if (finalizePersonOnInput) {
         finalizePersonOnInput = false;
         mnPerfMeasure("input person highlights", () => syncNotePersonHighlights(noteContent));
@@ -1795,7 +2226,7 @@ function setupButtons() {
       }
       handleNoteAutocompleteKeyDown(noteContent, event);
     };
-    noteContent.addEventListener("focus", () => mnAutocompleteDiag("focus"));
+    noteContent.addEventListener("focus", () => { mnAutocompleteDiag("focus"); warmNoteAutocomplete(); });
 
     noteContent.onclick = () => {
       void updateNoteAutocomplete(noteContent);
@@ -1883,7 +2314,7 @@ function setupButtons() {
     };
 
     const finishNoteEditing = () => {
-      if (!noteMarkdownEditing || noteMarkdownLinkDialogOpen) return;
+      if (!noteMarkdownEditing || noteMarkdownLinkDialogOpen || noteMarkdownImageDialogOpen) return;
       mnAutocompleteDiag("blur");
       if (autocompleteTimer !== undefined) {
         window.clearTimeout(autocompleteTimer);
@@ -1897,7 +2328,15 @@ function setupButtons() {
       void requestAutosave(true);
       showNoteMarkdownView();
     };
-    noteContent.addEventListener("blur", finishNoteEditing);
+    noteContent.addEventListener("blur", event => {
+      if (event.relatedTarget instanceof Node && document.getElementById("note-format-toolbar")?.contains(event.relatedTarget)) return;
+      finishNoteEditing();
+    });
+    document.getElementById("note-format-toolbar")?.addEventListener("focusout", event => {
+      if (event.relatedTarget === noteContent || (event.relatedTarget instanceof Node &&
+          document.getElementById("note-format-toolbar")?.contains(event.relatedTarget))) return;
+      finishNoteEditing();
+    });
     const noteEditorWrap = noteContent.closest(".note-editor-wrap");
     // Die schwebende Formatierungsleiste hängt direkt unter document.body.
     const noteFormatToolbar = document.getElementById("note-format-toolbar");
@@ -2046,9 +2485,11 @@ async function toggleCurrentNoteFavorite(): Promise<void> {
   }
 }
 
+const NOTE_DELETION_DESCRIPTION = "Die Notiz einschließlich Wiedervorlage, Erledigt-Status, Favorit, Bildern, Links und Tag-/Personen-Zuordnungen wird gelöscht. Verknüpfte Dateien bleiben erhalten.";
+
 function confirmNoteDeletion(
   titleText = "Notiz wirklich löschen?",
-  bodyText = "Inhalt, Links, Favorit sowie Tag-/Personen-Zuordnungen werden entfernt."
+  bodyText = NOTE_DELETION_DESCRIPTION
 ): Promise<boolean> {
   const overlay = document.getElementById("note-delete-confirm");
   const cancelButton = document.getElementById("btn-note-delete-cancel") as HTMLButtonElement | null;
@@ -2152,13 +2593,18 @@ async function deleteCurrentNote(): Promise<void> {
         getCurrentMailSnapshot()?.messageId === identity.messageId) {
       await loadNote(deleteSequence);
     }
-    await refreshStatisticsCounts();
-    await refreshSearchForCurrentState();
+    await refreshAfterNoteDeletion();
   } catch (error) {
     console.error("Notiz konnte nicht gelöscht werden:", error);
     window.alert("Die Notiz konnte nicht gelöscht werden.");
     updateFavoriteButton();
   }
+}
+
+async function refreshAfterNoteDeletion(): Promise<void> {
+  await refreshStatisticsCounts();
+  await refreshDueCount();
+  await refreshSearchForCurrentState();
 }
 
 async function refreshStatisticsCounts(): Promise<void> {
@@ -2290,6 +2736,9 @@ function closeNoteAutocomplete(): void {
 }
 
 function invalidateNoteAutocompleteCache(): void {
+  noteAutocompleteCacheGeneration++;
+  noteAutocompleteTagRequest = null;
+  noteAutocompletePersonRequest = null;
   noteAutocompleteTags = null;
   noteAutocompletePersons = null;
 }
@@ -2303,18 +2752,9 @@ function getNoteEditorSelection(editor: HTMLElement): { start: number; end: numb
     return null;
   }
 
-  const startRange = range.cloneRange();
-  startRange.selectNodeContents(editor);
-  startRange.setEnd(range.startContainer, range.startOffset);
-
-  const endRange = range.cloneRange();
-  endRange.selectNodeContents(editor);
-  endRange.setEnd(range.endContainer, range.endOffset);
-
-  return {
-    start: startRange.toString().length,
-    end: endRange.toString().length
-  };
+  const startRange = range.cloneRange(); startRange.collapse(true);
+  const endRange = range.cloneRange(); endRange.collapse(false);
+  return { start: getNoteEditorPrefix(editor, startRange).text.length, end: getNoteEditorPrefix(editor, endRange).text.length };
 }
 
 function setNoteEditorCaret(editor: HTMLElement, offset: number): void {
@@ -2359,12 +2799,22 @@ function toggleNoteCheckboxAtPoint(editor: HTMLElement, event: MouseEvent): bool
   const index = [offset, offset - 1].find(
     (i) => i >= 0 && i < value.length && (value[i] === "□" || value[i] === "☑")
   );
-  if (index === undefined) return false;
-  node.replaceData(index, 1, value[index] === "□" ? "☑" : "□");
+  let toggleIndex = index;
+  if (toggleIndex === undefined) {
+    const pattern = /(?:^|\n)([ \t]{0,3}(?:[-+*]|\d+[.)])[ \t]+)\[([ xX])\]/g;
+    let match: RegExpExecArray | null;
+    while ((match = pattern.exec(value))) {
+      const markerStart = match.index + (match[0].startsWith("\n") ? 1 : 0) + match[1].length;
+      if (offset >= markerStart && offset <= markerStart + 3) { toggleIndex = markerStart + 1; break; }
+    }
+  }
+  if (toggleIndex === undefined) return false;
+  node.replaceData(toggleIndex, 1, value[toggleIndex] === "□" ? "☑" :
+    value[toggleIndex] === "☑" ? "□" : value[toggleIndex] === " " ? "x" : " ");
   const selection = window.getSelection();
   if (selection) {
     const caret = document.createRange();
-    caret.setStart(node, index + 1);
+    caret.setStart(node, toggleIndex + 1);
     caret.collapse(true);
     selection.removeAllRanges();
     selection.addRange(caret);
@@ -2494,29 +2944,46 @@ function findNotePersons(text: string): NotePersonMatch[] {
   return result;
 }
 
+type NoteSemanticToken = NotePersonMatch & { kind: "person" | "tag" };
+
+function findNoteTags(text: string): NoteSemanticToken[] {
+  const result: NoteSemanticToken[] = [];
+  const pattern = new RegExp("(^|\\s)(#[\\p{L}\\p{Nd}_-]+)", "gu");
+  let match: RegExpExecArray | null;
+  while ((match = pattern.exec(text))) {
+    const value = match[2], start = match.index + match[1].length;
+    result.push({ kind: "tag", start, end: start + value.length, text: value, name: value.substring(1) });
+  }
+  return result;
+}
+
+function findNoteSemanticTokens(text: string): NoteSemanticToken[] {
+  return [
+    ...findNotePersons(text).map(person => ({ ...person, kind: "person" as const })),
+    ...findNoteTags(text)
+  ].sort((a, b) => a.start - b.start);
+}
+
+function appendNoteSemanticText(parent: Node, text: string): void {
+  let end = 0;
+  for (const token of findNoteSemanticTokens(text)) {
+    if (token.start < end) continue;
+    if (token.start > end) parent.appendChild(document.createTextNode(text.substring(end, token.start)));
+    const span = document.createElement("span");
+    span.className = token.kind === "person" ? "note-person-token" : "note-tag-token";
+    if (token.kind === "person") span.dataset.personName = token.name;
+    span.textContent = token.text;
+    parent.appendChild(span);
+    end = token.end;
+  }
+  if (end < text.length) parent.appendChild(document.createTextNode(text.substring(end)));
+}
+
 function renderNotePersonHighlights(
   editor: HTMLElement, caretOffset?: number, text = getEditorText("note-content")
 ): void {
   const fragment = document.createDocumentFragment();
-  const persons = findNotePersons(text);
-  let lastIndex = 0;
-
-  for (const match of persons) {
-    if (match.start > lastIndex) {
-      fragment.appendChild(document.createTextNode(text.substring(lastIndex, match.start)));
-    }
-
-    const person = document.createElement("span");
-    person.className = "note-person-token";
-    person.dataset.personName = match.name;
-    person.textContent = match.text;
-    fragment.appendChild(person);
-    lastIndex = match.end;
-  }
-
-  if (lastIndex < text.length) {
-    fragment.appendChild(document.createTextNode(text.substring(lastIndex)));
-  }
+  appendNoteSemanticText(fragment, text);
 
   editor.replaceChildren(fragment);
 
@@ -2527,95 +2994,137 @@ function renderNotePersonHighlights(
 }
 
 function syncNotePersonHighlights(editor: HTMLElement, restoreCaret = true): void {
+  if (Array.from(pendingNoteAutocomplete).some(job => job.editor === editor && job.sequence === itemChangeSequence)) return;
   const text = getEditorText("note-content");
-  const expected = findNotePersons(text).map((person) => person.text);
-  const current = Array.from(editor.querySelectorAll<HTMLElement>(".note-person-token"))
-    .map((token) => token.textContent ?? "");
+  const expected = findNoteSemanticTokens(text);
+  const current = Array.from(editor.querySelectorAll<HTMLElement>(".note-person-token, .note-tag-token"));
 
   const unchanged =
     expected.length === current.length &&
-    expected.every((person, index) => person === current[index]);
+    expected.every((token, index) => token.text === current[index].textContent &&
+      current[index].classList.contains(token.kind === "person" ? "note-person-token" : "note-tag-token"));
 
-  if (unchanged) return;
+  if (unchanged) {
+    // Native typing can extend an existing span without rebuilding the editor.
+    expected.forEach((token, index) => {
+      if (token.kind === "person") current[index].dataset.personName = token.name;
+    });
+    return;
+  }
 
-  // Nur wenn sich die semantischen @Person-Grenzen wirklich geaendert haben,
-  // wird das DOM neu aufgebaut. So bleibt normales Tippen/Cursor-Navigieren
-  // schnell, waehrend z. B. x@Name sofort seine Markierung verliert und
-  // x @Name sie wieder erhaelt.
+  // Nur geänderte Personen-/Tag-Grenzen benötigen einen DOM-Neuaufbau.
+  // Normales Weitertippen in einem bestehenden Token erhält den Caret.
   const selection = getNoteEditorSelection(editor);
   const caret = selection?.end;
   renderNotePersonHighlights(editor, restoreCaret ? caret : undefined);
 }
 
-function getNoteAutocompleteContext(
-  editor: HTMLElement
-): NoteAutocompleteContext | null {
-  const selection = getNoteEditorSelection(editor);
-  const text = getEditorText("note-content");
-  const caret = selection?.end ?? text.length;
-  const textBeforeCaret = text.substring(0, caret);
-  const lineStart = Math.max(
-    textBeforeCaret.lastIndexOf("\n"),
-    textBeforeCaret.lastIndexOf("\r")
-  ) + 1;
-  const line = textBeforeCaret.substring(lineStart);
-
-  const hashPos = line.lastIndexOf("#");
-  const atPos = line.lastIndexOf("@");
-  const markerPos = Math.max(hashPos, atPos);
-
-  if (markerPos < 0) return null;
-
-  const marker = line.charAt(markerPos);
-  const absoluteMarkerPos = lineStart + markerPos;
-
-  if (absoluteMarkerPos > 0) {
-    const previous = text.charAt(absoluteMarkerPos - 1);
-    if (previous !== " " && previous !== "\t" && previous !== "\n" && previous !== "\r") {
-      return null;
+// Read the caret prefix in DOM order, including native BR/DIV/P line breaks.
+// The same mapping locates the marker, so rendering and replacement cannot drift.
+function getNoteEditorPrefix(editor: HTMLElement, caret: Range): {
+  text: string; segments: { node: Text; start: number; length: number }[]
+} {
+  let text = "", stopped = false;
+  const segments: { node: Text; start: number; length: number }[] = [];
+  const lineBreak = (count = 1) => {
+    if (!text) return;
+    let existing = 0;
+    while (text.charAt(text.length - existing - 1) === "\n") existing++;
+    if (existing < count) text += "\n".repeat(count - existing);
+  };
+  const visit = (node: Node): void => {
+    if (stopped) return;
+    if (node instanceof Text) {
+      const value = node.data.substring(0, node === caret.startContainer ? caret.startOffset : node.length);
+      segments.push({ node, start: text.length, length: value.length });
+      text += value;
+      if (node === caret.startContainer) stopped = true;
+      return;
     }
-  }
-
-  const query = line.substring(markerPos + 1);
-
-  if (marker === "#") {
-    if (/\s/.test(query) || query.indexOf("@") >= 0 || query.indexOf("#") >= 0) {
-      return null;
+    if (!(node instanceof HTMLElement)) return;
+    if (node.tagName === "BR") { text += "\n"; return; }
+    const block = node !== editor && /^(DIV|P|LI|BLOCKQUOTE|PRE|H[1-6])$/.test(node.tagName);
+    const breaks = node.tagName === "P" ? 2 : 1;
+    if (block) lineBreak(breaks);
+    const children = Array.from(node.childNodes);
+    for (let index = 0; index <= children.length; index++) {
+      if (node === caret.startContainer && index === caret.startOffset) { stopped = true; return; }
+      if (index < children.length) visit(children[index]);
+      if (stopped) return;
     }
-    return { kind: "tag", start: absoluteMarkerPos, end: caret, query };
-  }
-
-  if (query.indexOf("\t") >= 0 || query.indexOf("#") >= 0 || query.indexOf("@") >= 0) {
-    return null;
-  }
-
-  return { kind: "person", start: absoluteMarkerPos, end: caret, query };
+    if (block && node.nextSibling) {
+      // Eine leere native Editorzeile (<div><br></div>) besitzt neben
+      // dem BR auch den Blockabschluss, wie beim sichtbaren innerText.
+      if (node.childNodes.length === 1 && node.firstChild instanceof HTMLElement &&
+          node.firstChild.tagName === "BR") text += "\n";
+      else lineBreak(breaks);
+    }
+  };
+  visit(editor);
+  return { text, segments };
 }
 
-async function loadNoteAutocompleteItems(
-  kind: NoteAutocompleteKind
-): Promise<NoteAutocompleteItem[]> {
-  if (kind === "tag" && noteAutocompleteTags) {
-    return noteAutocompleteTags;
-  }
+function getNoteAutocompleteSnapshot(editor: HTMLElement): { context: NoteAutocompleteContext; range: Range } | null {
+  const selection = window.getSelection();
+  if (!selection || !selection.isCollapsed || selection.rangeCount !== 1) return null;
+  const caret = selection.getRangeAt(0);
+  if (!editor.contains(caret.startContainer)) return null;
+  const prefix = getNoteEditorPrefix(editor, caret);
+  const lineStart = Math.max(prefix.text.lastIndexOf("\n"), prefix.text.lastIndexOf("\r")) + 1;
+  const line = prefix.text.substring(lineStart);
+  const relative = Math.max(line.lastIndexOf("#"), line.lastIndexOf("@"));
+  if (relative < 0) return null;
+  const start = lineStart + relative;
+  if (start > 0 && !/\s/.test(prefix.text.charAt(start - 1))) return null;
+  const marker = prefix.text.charAt(start), query = prefix.text.substring(start + 1);
+  const kind: NoteAutocompleteKind = marker === "#" ? "tag" : "person";
+  if (kind === "tag" ? /[\s#@]/.test(query) : /[\t#@]/.test(query)) return null;
+  const segment = prefix.segments.find(part => start >= part.start && start < part.start + part.length);
+  if (!segment) return null;
+  const range = document.createRange();
+  range.setStart(segment.node, start - segment.start);
+  range.setEnd(caret.startContainer, caret.startOffset);
+  if (range.toString() !== marker + query) return null;
+  return { context: { kind, start, end: prefix.text.length, query }, range };
+}
 
-  if (kind === "person" && noteAutocompletePersons) {
-    return noteAutocompletePersons;
-  }
+function getNoteAutocompleteContext(editor: HTMLElement): NoteAutocompleteContext | null {
+  return getNoteAutocompleteSnapshot(editor)?.context ?? null;
+}
 
-  mnAutocompleteDiag("fetch-start", { kind });
-  const response = await fetchAgentWithStartupRetry(kind === "tag" ? "/tags" : "/persons");
-  mnAutocompleteDiag("fetch-response", { kind, status: response.status });
-  const result = await response.json();
-  const items: NoteAutocompleteItem[] = Array.isArray(result.items) ? result.items : [];
+function warmNoteAutocomplete(): void {
+  void Promise.allSettled([loadNoteAutocompleteItems("tag"), loadNoteAutocompleteItems("person")]);
+}
 
-  if (kind === "tag") {
-    noteAutocompleteTags = items as TagInfo[];
-  } else {
-    noteAutocompletePersons = items as PersonInfo[];
-  }
-
-  return items;
+async function loadNoteAutocompleteItems(kind: NoteAutocompleteKind): Promise<NoteAutocompleteItem[]> {
+  const cached = kind === "tag" ? noteAutocompleteTags : noteAutocompletePersons;
+  if (cached) return cached;
+  const pending = kind === "tag" ? noteAutocompleteTagRequest : noteAutocompletePersonRequest;
+  if (pending) return pending;
+  const generation = noteAutocompleteCacheGeneration;
+  let request: Promise<NoteAutocompleteItem[]>;
+  request = (async () => {
+    const controller = new AbortController();
+    const timeout = window.setTimeout(() => controller.abort(), 6000);
+    try {
+      mnAutocompleteDiag("fetch-start", { kind });
+      const response = await fetchAgentWithStartupRetry(kind === "tag" ? "/tags" : "/persons", 8, 500, controller.signal);
+      const result = await response.json();
+      const items: NoteAutocompleteItem[] = Array.isArray(result.items) ? result.items : [];
+      if (generation === noteAutocompleteCacheGeneration) {
+        if (kind === "tag") noteAutocompleteTags = items as TagInfo[];
+        else noteAutocompletePersons = items as PersonInfo[];
+      }
+      return items;
+    } finally {
+      window.clearTimeout(timeout);
+      if (kind === "tag" && noteAutocompleteTagRequest === request) noteAutocompleteTagRequest = null;
+      if (kind === "person" && noteAutocompletePersonRequest === request) noteAutocompletePersonRequest = null;
+    }
+  })();
+  if (kind === "tag") noteAutocompleteTagRequest = request;
+  else noteAutocompletePersonRequest = request;
+  return request;
 }
 
 function rankNoteAutocompleteItems(
@@ -2652,8 +3161,6 @@ async function updateNoteAutocomplete(editor: HTMLElement): Promise<void> {
     closeNoteAutocomplete();
     return;
   }
-  noteAutocompleteContext = context;
-
   const requestSequence = ++noteAutocompleteRequestSequence;
 
   try {
@@ -2676,12 +3183,14 @@ async function updateNoteAutocomplete(editor: HTMLElement): Promise<void> {
       return;
     }
 
+    noteAutocompleteContext = context;
     noteAutocompleteKind = context.kind;
     noteAutocompleteItems = items;
     noteAutocompleteSelectedIndex = 0;
     renderNoteAutocomplete(editor);
     mnAutocompleteDiag("panel-shown", { kind: context.kind, count: items.length });
   } catch (error) {
+    if (requestSequence !== noteAutocompleteRequestSequence) return;
     mnAutocompleteDiag("update-error", { message: String(error) });
     console.error("Auto-Complete konnte nicht geladen werden:", error);
     closeNoteAutocomplete();
@@ -2734,52 +3243,15 @@ function renderNoteAutocomplete(editor: HTMLElement): void {
 // Beim Uebernehmen niemals einen gespeicherten Offset gegen ein inzwischen
 // veraendertes contenteditable-DOM verwenden. Den @/#-Bereich direkt aus
 // der aktuellen, kollabierten Browser-Selection bestimmen.
-function getLiveAutocompleteRange(
-  editor: HTMLElement, kind: NoteAutocompleteKind
-): Range | null {
-  const selection = window.getSelection();
-  if (!selection || !selection.isCollapsed || selection.rangeCount !== 1) return null;
-  const caret = selection.getRangeAt(0);
-  if (!editor.contains(caret.startContainer)) return null;
-
-  const prefix = document.createRange();
-  prefix.selectNodeContents(editor);
-  prefix.setEnd(caret.startContainer, caret.startOffset);
-  const before = prefix.toString();
-  const lineStart = Math.max(before.lastIndexOf("\n"), before.lastIndexOf("\r")) + 1;
-  const line = before.substring(lineStart);
-  const marker = kind === "person" ? "@" : "#";
-  const markerIndex = line.lastIndexOf(marker);
-  if (markerIndex < 0) return null;
-  const absoluteIndex = lineStart + markerIndex;
-  if (absoluteIndex > 0 && !/[ \t\r\n]/.test(before[absoluteIndex - 1])) return null;
-  const query = before.substring(absoluteIndex + 1);
-  if (kind === "person" ? /[\t#@]/.test(query) : /[\s#@]/.test(query)) return null;
-
-  // DOM-Textknoten statt innerText-Offsets verwenden. Bei abweichender
-  // Darstellung (z. B. BR-Elemente) lieber nicht ersetzen als Text duplizieren.
-  const walker = document.createTreeWalker(editor, NodeFilter.SHOW_TEXT);
-  let node: Node | null;
-  let consumed = 0;
-  while ((node = walker.nextNode())) {
-    const value = (node as Text).data;
-    const next = consumed + value.length;
-    if (absoluteIndex >= consumed && absoluteIndex < next && value[absoluteIndex - consumed] === marker) {
-      const result = document.createRange();
-      result.setStart(node, absoluteIndex - consumed);
-      result.setEnd(caret.startContainer, caret.startOffset);
-      if (result.toString() === before.substring(absoluteIndex)) return result;
-      return null;
-    }
-    consumed = next;
-  }
-  return null;
+function getLiveAutocompleteRange(editor: HTMLElement, kind: NoteAutocompleteKind): Range | null {
+  const snapshot = getNoteAutocompleteSnapshot(editor);
+  return snapshot?.context.kind === kind ? snapshot.range : null;
 }
 
 function applyNoteAutocompleteSelection(
   editor: HTMLElement,
   index: number
-): void {
+): boolean {
   // Immer den aktuellen Caret-Kontext verwenden. Der zwischengespeicherte
   // Kontext kann durch das 60-ms-Debounce noch den Stand vor dem zuletzt
   // getippten Zeichen enthalten (z. B. @d statt @da).
@@ -2791,7 +3263,7 @@ function applyNoteAutocompleteSelection(
   if (!context || !item || context.kind !== noteAutocompleteKind ||
       (context.query.trim() && !item.name.toLocaleLowerCase().includes(context.query.trim().toLocaleLowerCase()))) {
     closeNoteAutocomplete();
-    return;
+    return false;
   }
 
   const marker = context.kind === "tag" ? "#" : "@";
@@ -2806,7 +3278,7 @@ function applyNoteAutocompleteSelection(
     mnAutocompleteDiag("selection-no-live-range");
     // Kein unsicherer Fallback auf alte Offsets: sonst bleibt z. B. @s stehen.
     closeNoteAutocomplete();
-    return;
+    return false;
   }
   mnAutocompleteDiag("selection-apply", { kind: context.kind });
   liveRange.deleteContents();
@@ -2818,15 +3290,86 @@ function applyNoteAutocompleteSelection(
   const selection = window.getSelection();
   selection?.removeAllRanges();
   selection?.addRange(caret);
-  if (context.kind === "person") {
-    syncNotePersonHighlights(editor);
-  }
+  syncNotePersonHighlights(editor);
 
   closeNoteAutocomplete();
   scheduleAutosave();
   if (context.kind === "person") {
     void refreshCurrentNotePersons();
   }
+  return true;
+}
+
+function insertNoteAutocompleteTerminator(editor: HTMLElement, value: string): Text | null {
+  const selection = window.getSelection();
+  if (!selection || !selection.isCollapsed || selection.rangeCount !== 1) return null;
+  const caret = selection.getRangeAt(0);
+  if (!editor.contains(caret.startContainer)) return null;
+  const inserted = document.createTextNode(value);
+  caret.insertNode(inserted);
+  caret.setStart(inserted, inserted.length); caret.collapse(true);
+  selection.removeAllRanges(); selection.addRange(caret);
+  return inserted;
+}
+
+function queueNoteAutocompleteSelection(editor: HTMLElement, context: NoteAutocompleteContext, key: string): boolean {
+  const range = getLiveAutocompleteRange(editor, context.kind);
+  if (!range) return false;
+  const original = range.toString();
+  const span = document.createElement("span");
+  span.dataset.noteAutocompletePending = "true";
+  span.appendChild(range.extractContents()); range.insertNode(span);
+  const separator = document.createTextNode(context.kind === "person" ? "\t" : " ");
+  span.after(separator);
+  const caret = document.createRange(); caret.setStart(separator, separator.length); caret.collapse(true);
+  const selection = window.getSelection(); selection?.removeAllRanges(); selection?.addRange(caret);
+  const job = { editor, sequence: itemChangeSequence, span };
+  pendingNoteAutocomplete.add(job);
+  closeNoteAutocomplete(); scheduleAutosave();
+  void (async () => {
+    let changed = false;
+    const stillValid = () => job.sequence === itemChangeSequence && editor.contains(span) && span.textContent === original &&
+      editor.contains(separator) && separator.data.startsWith(context.kind === "person" ? "\t" : " ");
+    const fallbackEnter = () => {
+      if (key === "Enter" && stillValid()) { separator.replaceData(0, 1, "\n"); changed = true; }
+    };
+    try {
+      const items = rankNoteAutocompleteItems(await loadNoteAutocompleteItems(context.kind), context.query);
+      if (!stillValid()) return;
+      if (items.length > 0) {
+        span.replaceWith(document.createTextNode((context.kind === "tag" ? "#" : "@") + items[0].name));
+        changed = true;
+      } else fallbackEnter();
+    } catch {
+      fallbackEnter();
+      mnAutocompleteDiag("deferred-selection-unavailable", { kind: context.kind });
+    } finally {
+      if (editor.contains(span)) span.replaceWith(...Array.from(span.childNodes));
+      pendingNoteAutocomplete.delete(job);
+      if (job.sequence === itemChangeSequence) {
+        syncNotePersonHighlights(editor, document.activeElement === editor);
+        if (changed) {
+          scheduleAutosave();
+          if (!noteMarkdownEditing) renderNoteMarkdownView(getEditorText("note-content"));
+          if (context.kind === "person") void refreshCurrentNotePersons();
+        }
+      }
+    }
+  })();
+  return true;
+}
+
+function completeNoteAutocompleteKey(editor: HTMLElement, context: NoteAutocompleteContext, key: string): boolean {
+  const samePanel = noteAutocompleteKind === context.kind && noteAutocompleteContext?.start === context.start &&
+    noteAutocompleteContext?.query === context.query;
+  const selected = samePanel ? noteAutocompleteItems[noteAutocompleteSelectedIndex] : undefined;
+  const cached = context.kind === "tag" ? noteAutocompleteTags : noteAutocompletePersons;
+  if (!cached && !selected) return queueNoteAutocompleteSelection(editor, context, key);
+  const items = cached ? rankNoteAutocompleteItems(cached, context.query) : noteAutocompleteItems;
+  if (items.length === 0) { closeNoteAutocomplete(); return false; }
+  const index = selected ? items.findIndex(item => item.name === selected.name) : 0;
+  noteAutocompleteKind = context.kind; noteAutocompleteContext = context; noteAutocompleteItems = items;
+  return applyNoteAutocompleteSelection(editor, index < 0 ? 0 : index);
 }
 
 function insertPersonTerminator(editor: HTMLElement): boolean {
@@ -2835,8 +3378,8 @@ function insertPersonTerminator(editor: HTMLElement): boolean {
     return false;
   }
 
-  const newCaret = replaceNoteEditorRange(editor, context.end, context.end, "\t");
-  renderNotePersonHighlights(editor, newCaret);
+  if (!insertNoteAutocompleteTerminator(editor, "\t")) return false;
+  syncNotePersonHighlights(editor);
   closeNoteAutocomplete();
   scheduleAutosave();
   void refreshCurrentNotePersons();
@@ -2849,7 +3392,8 @@ function insertTagTerminator(editor: HTMLElement): boolean {
     return false;
   }
 
-  replaceNoteEditorRange(editor, context.end, context.end, " ");
+  if (!insertNoteAutocompleteTerminator(editor, " ")) return false;
+  syncNotePersonHighlights(editor);
   closeNoteAutocomplete();
   scheduleAutosave();
   return true;
@@ -2859,6 +3403,7 @@ function handleNoteAutocompleteKeyDown(
   editor: HTMLElement,
   event: KeyboardEvent
 ): boolean {
+  if (event.isComposing || event.ctrlKey || event.metaKey || event.altKey || (event.shiftKey && event.key === "Tab")) return false;
   // Fuer normale Editor-Navigation keinerlei DOM-/Range-Arbeit ausfuehren.
   // getNoteAutocompleteContext() ist bei contenteditable vergleichsweise teuer
   // und wurde bisher auch fuer Tasten aufgerufen, die uns gar nicht betreffen.
@@ -2876,6 +3421,15 @@ function handleNoteAutocompleteKeyDown(
     panel && !panel.hidden && noteAutocompleteItems.length > 0 && noteAutocompleteKind
   );
 
+  if (!panelVisible && event.key !== "Tab" && event.key !== "Enter") return false;
+
+  // Enter and Tab must also work while the first list is still being fetched.
+  const currentContext = getNoteAutocompleteContext(editor);
+  if ((event.key === "Tab" || event.key === "Enter") && currentContext?.query.trim() &&
+      completeNoteAutocompleteKey(editor, currentContext, event.key)) {
+    event.preventDefault(); return true;
+  }
+
   // Pfeiltasten/Enter/Escape interessieren nur bei sichtbarer Vorschlagsliste.
   // Insbesondere ArrowUp/ArrowDown im normalen Editor bleiben dadurch komplett
   // auf dem nativen WebKit-Pfad. TAB muss dagegen auch ohne Liste ein Token
@@ -2884,7 +3438,6 @@ function handleNoteAutocompleteKeyDown(
     return false;
   }
 
-  const currentContext = getNoteAutocompleteContext(editor);
   mnAutocompleteDiag("keydown", { key: event.key, panelVisible, kind: currentContext?.kind ?? null,
     queryLength: currentContext?.query.length ?? 0, itemCount: noteAutocompleteItems.length });
   const autocompleteActive = Boolean(
@@ -3690,6 +4243,33 @@ function scheduleSearch(searchText: string): void {
   }, 250);
 }
 
+function selectReminderFilter(state: string): void {
+  const options = Array.from(document.querySelectorAll<HTMLButtonElement>("[data-reminder-filter]"));
+  const selected = options.find(option => option.dataset.reminderFilter === state);
+  if (!selected) return;
+  reminderFilterState = state;
+  dueFilterActive = state !== "off";
+  const panel = document.getElementById("reminder-filter-panel");
+  if (panel) panel.hidden = true;
+  document.getElementById("btn-due")?.setAttribute("aria-expanded", "false");
+  options.forEach(option => option.setAttribute("aria-checked", String(option === selected)));
+  const summary = document.getElementById("reminder-filter-summary");
+  if (summary) {
+    const label = selected.querySelector(".reminder-option-label");
+    const icon = selected.querySelector('[aria-hidden="true"]')?.textContent || "";
+    summary.textContent = dueFilterActive
+      ? (label ? (icon + " " + label.textContent).trim() : selected.textContent!.trim()) : "";
+    summary.setAttribute("data-state", state);
+  }
+  updateNoteWorkflowUI();
+  void refreshSearchForCurrentState();
+}
+
+function showAllDueReminders(): void {
+  clearSearch();
+  selectReminderFilter("due");
+}
+
 function clearSearch(): void {
   const input = document.getElementById("search-input") as HTMLInputElement;
   if (input) {
@@ -3704,8 +4284,9 @@ function clearSearch(): void {
 
   setFavoritesFilterActive(false);
   dueFilterActive = false;
+  reminderFilterState = "off";
   const summary = document.getElementById("reminder-filter-summary");
-  if (summary) summary.textContent = "";
+  if (summary) { summary.textContent = ""; summary.setAttribute("data-state", "off"); }
   document.getElementById("reminder-filter-panel")!.hidden = true;
   document.getElementById("btn-due")?.setAttribute("aria-expanded", "false");
   document.querySelectorAll<HTMLButtonElement>("[data-reminder-filter]").forEach(option =>
@@ -3775,7 +4356,9 @@ async function searchNotes(
 function readableSearchSnippet(value: string): string {
   // FTS markiert Treffer mit eckigen Klammern. Gekürzte Bildreferenzen
   // müssen ebenfalls vollständig aus der Vorschau verschwinden.
-  const text = value.replace(/[\[\]]/g, "")
+  const text = value.replace(/\[color=(?:gray|red|orange|green|teal|blue|violet)\]|\[\/color\]/g,
+    (token, offset) => isNoteMarkdownEscaped(value, offset) ? token : "")
+    .replace(/[\[\]]/g, (character, offset, original) => isNoteMarkdownEscaped(original, offset) ? character : "")
     .replace(/![^()\n]*\(mailnotes-image:[^)]*(?:\)|$)/g, " 🖼 Bild ")
     .replace(/([^()\n]+)\((?:https?:\/\/|mailto:)[^)]*\)/g, "$1");
   const output = document.createElement("span");
@@ -3990,6 +4573,33 @@ function updateNoteWorkflowUI(): void {
     dueFilter.setAttribute("data-filter-state", dueFilterActive ? reminderFilterState : "off");
     setText("due-filter-icon", dueFilterActive && reminderFilterState === "completed" ? "✓" : "↺");
   }
+  renderReminderFilterCount();
+}
+
+function renderReminderFilterCount(): void {
+  const counts: Record<string, number | null> = {
+    active: dueCount, future: futureReminderCount, due: overdueReminderCount, completed: completedReminderCount
+  };
+  document.querySelectorAll<HTMLElement>("[data-reminder-count]").forEach(element => {
+    const value = counts[element.dataset.reminderCount || ""];
+    element.textContent = "(" + (value ?? "–") + ")";
+    element.title = value === null ? "Für diese Zahl bitte den Agenten aktualisieren" : "";
+  });
+  const state = dueFilterActive ? reminderFilterState : "off";
+  const count = state === "due" ? overdueReminderCount
+    : state === "future" ? futureReminderCount
+    : state === "completed" ? completedReminderCount : dueCount;
+  setInfoText("due-count", count === null ? "–" : count);
+  const filter = document.getElementById("btn-due");
+  if (!filter) return;
+  filter.classList.toggle("has-due", overdueReminderCount > 0 && ["off", "active", "due"].includes(state));
+  filter.classList.toggle("has-reminders", count !== null && count > 0 && state !== "completed");
+  const adjective = state === "due" ? "fällige" : state === "future" ? "zukünftige" : state === "completed" ? "erledigte" : "offene";
+  let label = count === null ? "Erledigte Wiedervorlagen – bitte Agent aktualisieren"
+    : count + " " + adjective + (count === 1 ? " Wiedervorlage" : " Wiedervorlagen");
+  if ((state === "off" || state === "active") && overdueReminderCount > 0) label += " · " + overdueReminderCount + " fällig";
+  filter.title = label;
+  filter.setAttribute("aria-label", label);
 }
 
 async function refreshDueCount(): Promise<void> {
@@ -4002,25 +4612,26 @@ async function refreshDueCount(): Promise<void> {
     if (sequence !== dueCountRequestSequence || !noteWorkflowSupported ||
         !Number.isInteger(result.count) || result.count < 0) return;
     const overdue = Number.isInteger(result.dueCount) && result.dueCount >= 0 ? result.dueCount : result.count;
-    const changed = result.count !== dueCount || overdue !== overdueReminderCount;
+    const future = Number.isInteger(result.futureCount) && result.futureCount >= 0
+      ? result.futureCount : Math.max(0, result.count - overdue);
+    const completed = Number.isInteger(result.completedCount) && result.completedCount >= 0 ? result.completedCount : null;
+    const changed = result.count !== dueCount || overdue !== overdueReminderCount ||
+      future !== futureReminderCount || completed !== completedReminderCount;
     overdueReminderCount = overdue;
+    futureReminderCount = future;
+    completedReminderCount = completed;
     dueCount = result.count;
     const dueNotice = document.getElementById("reminder-due-notice");
     if (dueNotice) {
       dueNotice.hidden = overdue === 0 || dueFilterActive;
       const text = "↺ " + overdue + " fällig";
-      if (dueNotice.textContent !== text) dueNotice.textContent = text;
+      const action = document.getElementById("reminder-due-action");
+      if (action) {
+        if (action.textContent !== text) action.textContent = text;
+        action.setAttribute("aria-label", (overdue === 1 ? "1 fällige Wiedervorlage" : overdue + " fällige Wiedervorlagen") + " anzeigen; Suche und andere Filter zurücksetzen");
+      }
     }
-    setInfoText("due-count", dueCount);
-    const filter = document.getElementById("btn-due");
-    if (filter) {
-      filter.classList.toggle("has-due", overdueReminderCount > 0);
-      filter.classList.toggle("has-reminders", dueCount > 0);
-      const label = (dueCount === 1 ? "1 offene Wiedervorlage" : dueCount + " offene Wiedervorlagen") +
-        (overdueReminderCount ? " · " + overdueReminderCount + " fällig" : "");
-      filter.title = label;
-      filter.setAttribute("aria-label", label);
-    }
+    renderReminderFilterCount();
     if (changed && dueFilterActive) void refreshSearchForCurrentState();
   } catch { /* Beim nächsten Intervall erneut versuchen. */ }
 }
@@ -4149,77 +4760,129 @@ async function supportsNoteImages(): Promise<boolean> {
     const info = await response.json();
     noteWorkflowSupported = info.capabilities?.noteWorkflow === true;
     fileLinksSupported = info.capabilities?.fileLinks === true;
+    noteHistory.setSupported(info.capabilities?.noteVersions === true);
     return info.capabilities?.noteImages === true;
   } catch {
     return false;
   }
 }
 
-function pasteNoteImage(event: ClipboardEvent, editor: HTMLElement): void {
-  const state = noteImageState;
-  if (!state || autosaveSuppressed) return;
+type NoteImageTarget = { state: NoteImageState; sequence: number; source: string; range: Range };
 
-  const clipboard = event.clipboardData;
-  if (!clipboard) return;
-
-  const isSupported = (type: string) => type === "image/png" || type === "image/jpeg";
-  const image = Array.from(clipboard.files).find((file) => isSupported(file.type)) ??
-    Array.from(clipboard.items ?? []).find((item) => item.kind === "file" && isSupported(item.type))?.getAsFile();
-  if (!image) {
-    if (!clipboard.getData("text/plain")) {
-      setAutosaveStatus("Outlook hat kein PNG oder JPEG aus der Zwischenablage übergeben.");
-    }
-    return;
-  }
-
-  event.preventDefault();
+function captureNoteImageTarget(editor: HTMLElement): NoteImageTarget | null {
+  if (!noteImageState || autosaveSuppressed) return null;
   if (!noteMarkdownEditing) showNoteMarkdownEditor();
   const selection = window.getSelection();
-  const selectedRange = selection?.rangeCount ? selection.getRangeAt(0) : null;
-  const range = selectedRange && editor.contains(selectedRange.commonAncestorContainer)
-    ? selectedRange.cloneRange()
-    : document.createRange();
-  if (!editor.contains(range.commonAncestorContainer)) {
-    range.selectNodeContents(editor);
-    range.collapse(false);
-  }
+  const chosen = selection?.rangeCount ? selection.getRangeAt(0) : null;
+  const range = chosen && editor.contains(chosen.commonAncestorContainer) ? chosen.cloneRange() : document.createRange();
+  if (!editor.contains(range.commonAncestorContainer)) { range.selectNodeContents(editor); range.collapse(false); }
+  return { state: noteImageState, sequence: itemChangeSequence, source: getEditorText("note-content"), range };
+}
 
-  if (image.size === 0 || image.size > NOTE_IMAGE_LIMIT) {
-    setAutosaveStatus("Das Bild muss zwischen 1 Byte und 5 MiB groß sein.");
+function noteClipboardImage(clipboard: DataTransfer | null): File | null {
+  if (!clipboard) return null;
+  const supported = (type: string) => type === "image/png" || type === "image/jpeg";
+  return Array.from(clipboard.files).find(file => supported(file.type)) ??
+    Array.from(clipboard.items ?? []).find(item => item.kind === "file" && supported(item.type))?.getAsFile() ?? null;
+}
+
+async function insertNoteImageFile(image: File, editor: HTMLElement, target: NoteImageTarget, active = () => true): Promise<boolean> {
+  if (image.type !== "image/png" && image.type !== "image/jpeg") throw new Error("Bitte ein PNG- oder JPEG-Bild auswählen.");
+  if (!image.size || image.size > NOTE_IMAGE_LIMIT) throw new Error("Das Bild muss zwischen 1 Byte und 5 MiB groß sein.");
+  const data = await new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error("Das Bild konnte nicht gelesen werden."));
+    reader.onload = () => resolve(String(reader.result));
+    reader.readAsDataURL(image);
+  });
+  if (!active()) return false;
+  if (target.sequence !== itemChangeSequence || target.state !== noteImageState || autosaveSuppressed) {
+    throw new Error("Die E-Mail wurde gewechselt. Bitte das Bild bei der gewünschten Notiz erneut einfügen.");
+  }
+  if (getEditorText("note-content") !== target.source || !editor.contains(target.range.commonAncestorContainer)) {
+    throw new Error("Die Notiz wurde geändert. Bitte das Bild erneut einfügen.");
+  }
+  const imageId = crypto.randomUUID();
+  target.state.uploads.set(imageId, { imageId, mediaType: image.type, dataBase64: data.split(",", 2)[1] });
+  const reference = document.createTextNode("![Bild](mailnotes-image:" + imageId + ")");
+  target.range.deleteContents(); target.range.insertNode(reference);
+  target.range.setStartAfter(reference); target.range.collapse(true);
+  const selection = window.getSelection(); selection?.removeAllRanges(); selection?.addRange(target.range);
+  editor.dispatchEvent(new Event("input", { bubbles: true }));
+  return true;
+}
+
+function pasteNoteImage(event: ClipboardEvent, editor: HTMLElement): void {
+  if (!noteImageState || autosaveSuppressed || !event.clipboardData) return;
+  const image = noteClipboardImage(event.clipboardData);
+  if (!image) {
+    if (!event.clipboardData.getData("text/plain")) setAutosaveStatus("Outlook hat kein PNG oder JPEG aus der Zwischenablage übergeben.");
     return;
   }
+  event.preventDefault();
+  const target = captureNoteImageTarget(editor);
+  if (!target) return;
+  void insertNoteImageFile(image, editor, target).catch(error => {
+    if (target.sequence === itemChangeSequence) setAutosaveStatus(error instanceof Error ? error.message : "Das Bild konnte nicht eingefügt werden.");
+  });
+}
 
-  const source = getEditorText("note-content");
-  const reader = new FileReader();
-  reader.onerror = () => {
-    if (state === noteImageState) setAutosaveStatus("Das Bild konnte nicht gelesen werden.");
-  };
-  reader.onload = () => {
-    if (state !== noteImageState || autosaveSuppressed || !noteMarkdownEditing) return;
-    if (getEditorText("note-content") !== source) {
-      setAutosaveStatus("Die Notiz wurde geändert. Bitte das Bild erneut einfügen.");
-      return;
+function openNoteImageDialog(editor: HTMLElement): void {
+  if (document.getElementById("note-image-dialog")) return;
+  const target = captureNoteImageTarget(editor);
+  if (!target) { setAutosaveStatus("Bilder können erst nach dem Laden der Notiz eingefügt werden."); return; }
+  noteMarkdownImageDialogOpen = true;
+  let active = true, busy = false, inserted = false;
+  const dialog = document.createElement("dialog");
+  dialog.id = "note-image-dialog"; dialog.className = "note-image-dialog";
+  dialog.setAttribute("aria-labelledby", "note-image-dialog-title");
+  const title = document.createElement("h3");title.id = "note-image-dialog-title";title.textContent = "Bild einfügen";
+  const hint = document.createElement("p");hint.textContent = "Bilddatei auswählen oder ein kopiertes Bild hier einfügen.";
+  const choose = document.createElement("button");choose.type = "button";choose.className = "confirm-button";choose.textContent = "Bilddatei auswählen …";
+  const file = document.createElement("input");file.type = "file";file.accept = "image/png,image/jpeg";file.hidden = true;
+  const paste = document.createElement("div");paste.className = "note-image-paste";paste.contentEditable = "true";paste.tabIndex = 0;
+  paste.setAttribute("role", "textbox");paste.setAttribute("aria-label", "Bild aus der Zwischenablage einfügen");
+  paste.textContent = /Mac|iPhone|iPad/.test(navigator.platform) ? "Kopiertes Bild mit ⌘V einfügen" : "Kopiertes Bild mit Strg+V einfügen";
+  paste.addEventListener("beforeinput", event => event.preventDefault());
+  const formats = document.createElement("p");formats.className = "note-image-formats";formats.textContent = "PNG oder JPEG, bis 5 MiB.";
+  const feedback = document.createElement("div");feedback.className = "note-image-feedback";feedback.setAttribute("role", "status");
+  const actions = document.createElement("div");actions.className = "note-image-actions";
+  const cancel = document.createElement("button");cancel.type = "button";cancel.className = "confirm-button";cancel.textContent = "Abbrechen";
+  const close = () => {
+    active = false;noteMarkdownImageDialogOpen = false;dialog.close();dialog.remove();
+    if (target.sequence === itemChangeSequence && target.state === noteImageState) {
+      editor.focus();
+      if ((inserted || getEditorText("note-content") === target.source) && editor.contains(target.range.commonAncestorContainer)) {
+        const selected = window.getSelection();selected?.removeAllRanges();selected?.addRange(target.range);
+      }
     }
-
-    const imageId = crypto.randomUUID();
-    const dataBase64 = String(reader.result).split(",", 2)[1];
-    state.uploads.set(imageId, { imageId, mediaType: image.type, dataBase64 });
-    const reference = document.createTextNode("![Bild](mailnotes-image:" + imageId + ")");
-    range.deleteContents();
-    range.insertNode(reference);
-    range.setStartAfter(reference);
-    range.collapse(true);
-    selection?.removeAllRanges();
-    selection?.addRange(range);
-    editor.dispatchEvent(new Event("input", { bubbles: true }));
   };
-  reader.readAsDataURL(image);
+  const insert = async (image: File) => {
+    if (busy) return;
+    busy = true;choose.disabled = true;feedback.textContent = "Bild wird eingefügt …";
+    try { if (await insertNoteImageFile(image, editor, target, () => active)) { inserted = true;close(); } }
+    catch (error) { if (active) feedback.textContent = error instanceof Error ? error.message : "Das Bild konnte nicht eingefügt werden."; }
+    finally { busy = false;choose.disabled = false; }
+  };
+  choose.addEventListener("click", () => file.click());
+  file.addEventListener("change", () => { const image = file.files?.[0];file.value = "";if (image) void insert(image); });
+  paste.addEventListener("paste", event => {
+    event.preventDefault();
+    const image = noteClipboardImage(event.clipboardData);
+    if (image) void insert(image);
+    else feedback.textContent = "Kein PNG- oder JPEG-Bild erhalten. Bitte ein Bild kopieren oder eine Datei auswählen.";
+  });
+  cancel.addEventListener("click", close);
+  dialog.addEventListener("cancel", event => { event.preventDefault();close(); });
+  actions.appendChild(cancel);dialog.append(title, hint, choose, file, paste, formats, feedback, actions);
+  document.body.appendChild(dialog);dialog.showModal();paste.focus();
 }
 
 async function loadNote(
   expectedSequence: number = itemChangeSequence
 ) {
   if (expectedSequence !== itemChangeSequence) return;
+  const requestedIdentity = getCurrentMailSnapshot();
   noteLoadSequence = expectedSequence;
   autosaveSuppressed = true;
   updateNoteWorkflowUI();
@@ -4357,6 +5020,9 @@ async function loadNote(
       setNoteMeta("", "");
     }
 
+    loadedNoteIdentity = requestedIdentity;
+    await noteHistory.open(currentMailNotesId).catch(error => fileLog("version begin error", { message: String(error) }));
+    if (expectedSequence !== itemChangeSequence) return;
     autosaveCompletedRevision = autosaveRevision;
     autosaveSuppressed = false;
     updateNoteWorkflowUI();
@@ -4425,6 +5091,7 @@ async function loadNote(
 }
 
 type NoteSaveSnapshot = CurrentMailIdentity & {
+  historySessionId: string;
   mailNotesId: string;
   content: string;
   links: string;
@@ -4452,6 +5119,7 @@ function scheduleAutosave(): void {
     return;
   }
 
+  noteHistory.changed();
   const mnPerfStarted = performance.now();
   autosaveRevision++;
   // Snapshot erst beim tatsächlichen Speichern erzeugen. Insbesondere
@@ -4547,6 +5215,7 @@ async function drainAutosave(): Promise<boolean> {
           if (result.mailNotesId) {
             currentMailNotesId = result.mailNotesId.toString();
             currentMailKnown = true;
+            void noteHistory.bind(currentMailNotesId).catch(() => {});
           }
 
           if (typeof result.gmlActive === "boolean") {
@@ -4587,7 +5256,7 @@ async function drainAutosave(): Promise<boolean> {
 }
 
 function createNoteSaveSnapshot(revision: number): NoteSaveSnapshot | null {
-  const identity = getCurrentMailSnapshot();
+  const identity = loadedNoteIdentity;
 
   if (!identity) {
     return null;
@@ -4595,6 +5264,7 @@ function createNoteSaveSnapshot(revision: number): NoteSaveSnapshot | null {
 
   return {
     ...identity,
+    historySessionId: noteHistory.sessionId,
     mailNotesId: currentMailNotesId,
     content: getEditorText("note-content"),
     links: getEditorText("note-links"),
@@ -4642,7 +5312,8 @@ async function saveNoteWithImages(snapshot: NoteSaveSnapshot, state: NoteImageSt
   const response = await fetch(AgentUrl + "/note", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body
+    body,
+    keepalive: new Blob([body]).size < 60000
   });
 
   if (response.status === 409) {
@@ -4670,6 +5341,7 @@ async function saveNoteSnapshot(snapshot: NoteSaveSnapshot): Promise<any> {
   }
 
   body.append("messageId", snapshot.messageId);
+  body.append("historySessionId", snapshot.historySessionId);
   body.append("conversationId", snapshot.conversationId);
   body.append("itemId", snapshot.itemId);
   body.append("subject", snapshot.subject);
@@ -4691,7 +5363,8 @@ async function saveNoteSnapshot(snapshot: NoteSaveSnapshot): Promise<any> {
 
   const response = await fetch(AgentUrl + "/note", {
     method: "POST",
-    body
+    body,
+    keepalive: new Blob([body.toString()]).size < 60000
   });
 
   const responseText = await response.text();
@@ -6505,6 +7178,10 @@ function getEditorText(
     return element.value;
   }
 
+  if (element.hidden && id === "note-content") {
+    const end = document.createRange(); end.selectNodeContents(element); end.collapse(false);
+    return getNoteEditorPrefix(element, end).text;
+  }
   return element.hidden ? (element.textContent ?? "") : (element.innerText ?? "");
 }
 
@@ -6954,7 +7631,7 @@ async function showRepairQueue(): Promise<void> {
       const confirmed = await confirmNoteDeletion(
         "MailNotes-Eintrag wirklich löschen?",
         "MailNotes kann nicht sicher feststellen, ob die Outlook-Mail gelöscht oder nur verschoben wurde. " +
-        "Wenn die Mail tatsächlich nicht mehr existiert, werden Notiz, Links, Favorit sowie Tag-/Personen-Zuordnungen entfernt."
+        "Lösche den Eintrag nur, wenn Du ihn nicht mehr benötigst. " + NOTE_DELETION_DESCRIPTION
       );
       if (!confirmed) return;
 
@@ -6975,8 +7652,7 @@ async function showRepairQueue(): Promise<void> {
         }
 
         invalidateNoteAutocompleteCache();
-        await refreshStatisticsCounts();
-        await refreshSearchForCurrentState();
+        await refreshAfterNoteDeletion();
 
         if (currentMailNotesId && currentMailNotesId === item.mailNotesId) {
           await loadNote(itemChangeSequence);
