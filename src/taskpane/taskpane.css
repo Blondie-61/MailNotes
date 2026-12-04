@@ -1471,18 +1471,17 @@ button:disabled {
 .note-format-separator { height: 18px; border-left: 1px solid #c7c7cc; margin: 0 2px; }
 .note-format-heading-wrap { position: relative; flex: 0 0 auto; }
 .note-format-heading-menu {
-    position: absolute; top: calc(100% + 5px); left: 0;
+    position: fixed; top: 0; left: 0;
     z-index: 10001; min-width: 58px;
+    box-sizing: border-box; max-width: calc(100vw - 12px);
+    overflow-y: auto;
     display: flex; flex-direction: column; gap: 1px;
     padding: 4px; border: 1px solid #c7c7cc; border-radius: 7px;
     background: #fff; box-shadow: 0 3px 12px rgba(0,0,0,.15);
 }
 .note-format-heading-menu button { width: 100%; text-align: left; }
 
-/* Das H-Menue bleibt auch in einer schmalen Taskpane sichtbar. */
-@media (max-width: 440px) {
-    .note-format-heading-menu { left: auto; right: 0; }
-}
+/* Heading/list menus are positioned against the viewport by the toolbar. */
 
 /* Markdown-Links und kompakter Linkdialog. */
 .note-markdown-link { color: #1769aa; text-decoration: underline; cursor: pointer; }
@@ -1688,3 +1687,42 @@ button:disabled {
 #btn-note-history > svg { transform: translateY(2px); }
 
 #btn-note-reminder { transform: translateY(1px); }
+
+/* Schreibgeschützter Vergleich, auch im schmalen Outlook-Taskpane. */
+.note-history-modes { display: inline-flex; gap: 2px; padding: 3px; margin-top: 10px; background: #f2f2f4; border-radius: 8px; }
+.note-history-modes button { border: 0; padding: 5px 12px; border-radius: 5px; background: transparent; color: #6e6e73; font: inherit; font-size: 12px; cursor: pointer; }
+.note-history-modes button[aria-pressed="true"] { background: #fff; color: #242424; box-shadow: 0 1px 3px #0002; }
+.note-history-modes button:focus-visible { outline: 2px solid #1769aa; outline-offset: 1px; }
+.note-history-legend { margin-top: 7px; color: #6e6e73; font-size: 11px; }
+.note-history-legend[hidden] { display: none; }
+.note-history-compare-scope { margin-bottom: 5px; }
+.note-history-added, .note-history-removed { display: inline-block; margin-right: 10px; padding: 1px 4px; border-radius: 3px; }
+.note-history-added, .note-history-diff ins { color: #217a42; background: #e8f4ec; text-decoration: none; }
+.note-history-removed, .note-history-diff del { color: #b24646; background: #faeaea; text-decoration: line-through; }
+.note-history-diff ins *, .note-history-diff ins a { color: #217a42 !important; }
+.note-history-diff del *, .note-history-diff del a { color: #b24646 !important; }
+.note-history-diff ins img { outline: 2px solid #217a42; outline-offset: -2px; }
+.note-history-diff del img { outline: 2px solid #b24646; outline-offset: -2px; opacity: .7; }
+.note-history-image-change { display: block; font-size: 11px; text-decoration: none; }
+.note-history-empty-add { background: #e8f4ec; }
+.note-history-empty-remove { background: #faeaea; }
+.note-history-diff h4 { margin: 12px 0 5px; font-size: 12px; }
+.note-history-diff-links { margin: 0; padding-left: 18px; font-size: 12px; }
+
+.note-history-diff .note-history-whole-change { display: block; margin-bottom: 8px; }
+
+/* Smaller note text uses fixed relative sizes, including nested markup. */
+.note-markdown-view [data-note-size="small"] { font-size: 12px; }
+.note-markdown-view [data-note-size="tiny"] { font-size: 10px; }
+#note-format-heading-menu, #note-format-list-menu { min-width: min(150px, calc(100vw - 12px)); }
+
+/* Let lines containing only small text shrink; mixed lines retain room for
+   their normal-size runs. Blank paragraphs and headings remain unchanged. */
+.note-markdown-line[data-note-line-size="small"] { font-size: 12px; }
+.note-markdown-line[data-note-line-size="tiny"] { font-size: 10px; }
+.note-markdown-line[data-note-line-size] .note-normal-text { font-size: 14px; line-height: 1.4; }
+.note-markdown-view [data-note-size] { line-height: 1.4; }
+.note-markdown-list[data-note-line-size] { padding-left: 21px; text-indent: -21px; }
+
+/* Subtle syntax ink only: no chips, background, or editor DOM changes. */
+::highlight(mailnotes-format-markers) { color: #aaa0b5; }

@@ -3,6 +3,8 @@ const {execFileSync}=require('child_process');const {pathToFileURL}=require('url
 const root=path.resolve(__dirname,'..'),source=fs.readFileSync(path.join(root,'src/taskpane/outlook.ts'),'utf8');
 const ast=ts.createSourceFile('outlook.ts',source,ts.ScriptTarget.Latest,true);
 const names=['getEditorText','showNoteMarkdownView','showNoteMarkdownEditor','setEditorText','getNoteEditorSelection','setNoteEditorCaret','replaceNoteEditorRange','replaceNoteEditorRangeInDom','isPersonNameLetter','findNotePersons','findNoteTags','findNoteSemanticTokens','appendNoteSemanticText','renderNotePersonHighlights','syncNotePersonHighlights','getNoteAutocompleteContext','getLiveAutocompleteRange','closeNoteAutocomplete','invalidateNoteAutocompleteCache','loadNoteAutocompleteItems','rankNoteAutocompleteItems','updateNoteAutocomplete','renderNoteAutocomplete','applyNoteAutocompleteSelection','insertPersonTerminator','insertTagTerminator','handleNoteAutocompleteKeyDown','warmNoteAutocomplete','getNoteAutocompleteSnapshot','getNoteEditorPrefix','insertNoteAutocompleteTerminator','queueNoteAutocompleteSelection','completeNoteAutocompleteKey'];
+names.push('findNoteMarkdownMarkers','updateNoteMarkdownHighlights','noteMarkdownFormatSpans','noteColorSpans','noteFormatRanges','noteMarkdownStructuralPrefix','isNoteMarkdownEscaped','noteMarkdownMarkerEnd','noteMarkdownAtomEnd','noteMarkdownMarkerAt','noteTextStartsAt','mnSafeNoteLinkUrl');
+const imagePattern=ast.statements.filter(n=>ts.isVariableStatement(n)&&n.declarationList.declarations.some(d=>d.name.getText(ast)==='NOTE_IMAGE_REFERENCE')).map(n=>n.getText(ast)).join('\n');
 const functions=ast.statements.filter(n=>ts.isFunctionDeclaration(n)&&names.includes(n.name?.text)).map(n=>n.getText(ast)).join('\n');
 const setup=`
 let noteAutocompleteKind=null,noteAutocompleteItems=[],noteAutocompleteSelectedIndex=0,noteAutocompleteContext=null;
@@ -45,7 +47,7 @@ const tests=`
 }catch(e){document.getElementById('result').textContent='FAIL '+e.stack;}})();`;
 const temp=fs.mkdtempSync(path.join(os.tmpdir(),'mailnotes-autocomplete-'));
 try{
- const js=ts.transpileModule(setup+functions+tests,{compilerOptions:{target:ts.ScriptTarget.ES2020}}).outputText;
+ const js=ts.transpileModule(setup+imagePattern+functions+tests,{compilerOptions:{target:ts.ScriptTarget.ES2020}}).outputText;
  new (require('vm').Script)(js);
  const file=path.join(temp,'test.html');fs.writeFileSync(file,'<!doctype html><style>#note-content{white-space:pre-wrap}</style><div id="note-content" contenteditable="true"></div><div id="note-markdown-view" hidden></div><div id="note-autocomplete" hidden></div><pre id="result">RUNNING</pre><script>'+js+'</script>');
  const chrome=process.env.MAILNOTES_TEST_CHROME||(process.platform==='darwin'?'/Applications/Google Chrome.app/Contents/MacOS/Google Chrome':process.platform==='win32'?path.join(process.env.PROGRAMFILES||'C:/Program Files','Google/Chrome/Application/chrome.exe'):'google-chrome');

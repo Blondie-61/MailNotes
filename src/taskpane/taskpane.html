@@ -227,8 +227,11 @@
                     <button type="button" data-md-link="1" title="Link einfügen (Strg+K)" aria-label="Link einfügen" class="note-format-link-button"><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 13a5 5 0 0 0 7.1 0l2-2a5 5 0 0 0-7.1-7.1l-1.2 1.2"/><path d="M14 11a5 5 0 0 0-7.1 0l-2 2a5 5 0 0 0 7.1 7.1l1.2-1.2"/></svg></button>
                     <span class="note-format-separator" aria-hidden="true"></span>
                     <div class="note-format-heading-wrap">
-                        <button type="button" id="note-format-heading-toggle" title="Überschriften" aria-label="Überschriften" aria-haspopup="true" aria-expanded="false">H ▾</button>
+                        <button type="button" id="note-format-heading-toggle" title="Schriftgröße und Überschriften" aria-label="Schriftgröße und Überschriften" aria-haspopup="true" aria-expanded="false">H ▾</button>
                         <div id="note-format-heading-menu" class="note-format-heading-menu" role="menu" hidden>
+                            <button type="button" data-md-size="tiny" role="menuitem">Sehr klein</button>
+                            <button type="button" data-md-size="small" role="menuitem">Klein</button>
+                            <button type="button" data-md-size="default" role="menuitem">Standard</button>
                             <button type="button" data-md-block="h1" role="menuitem" title="Überschrift 1">H1</button>
                             <button type="button" data-md-block="h2" role="menuitem" title="Überschrift 2">H2</button>
                             <button type="button" data-md-block="h3" role="menuitem" title="Überschrift 3">H3</button>
@@ -238,8 +241,13 @@
                     <button type="button" data-md-task="done" title="Aufgabe erledigt" aria-label="Aufgabe erledigt">☑</button>
                     <button type="button" data-md-escape="1" title="Markdown-Zeichen als Text anzeigen – erneut klicken zum Aufheben" aria-label="Markdown-Zeichen maskieren">\*</button>
                     <button type="button" data-md-image="1" title="Bild einfügen – Datei oder Zwischenablage" aria-label="Bild einfügen"><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="8" cy="9" r="1.3"/><path d="m4 18 5-5 3 3 4-6 5 7"/></svg></button>
-                    <button type="button" data-md-block="ul" title="Aufzählung" aria-label="Aufzählung">•≡</button>
-                    <button type="button" data-md-block="ol" title="Nummerierte Liste" aria-label="Nummerierte Liste">1≡</button>
+                    <div class="note-format-heading-wrap">
+                        <button type="button" id="note-format-list-toggle" title="Listen" aria-label="Listen" aria-haspopup="true" aria-expanded="false">•≡ ▾</button>
+                        <div id="note-format-list-menu" class="note-format-heading-menu" role="menu" hidden>
+                            <button type="button" data-md-block="ul" role="menuitem" title="Aufzählung">• Aufzählung</button>
+                            <button type="button" data-md-block="ol" role="menuitem" title="Nummerierte Liste">1. Nummerierung</button>
+                        </div>
+                    </div>
                     <button type="button" data-md-block="quote" title="Zitat" aria-label="Zitat">&quot;</button>
                     <button type="button" data-md-block="codeblock" title="Codeblock (/code)" aria-label="Codeblock">{ }</button>
                     <button type="button" data-md-block="rule" title="Trennlinie" aria-label="Trennlinie">—</button>

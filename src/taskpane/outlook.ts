@@ -911,7 +911,7 @@ function unescapeNoteMarkdown(text: string): string {
   return text.replace(/\\([!-/:-@\[-`{-~])/g, "$1");
 }
 
-type NoteColorSpan = { start: number; openEnd: number; closeStart: number; end: number; color: string };
+type NoteColorSpan = { start: number; openEnd: number; closeStart: number; end: number; color: string; attribute: "color" | "size" };
 
 // Normale Zeilen bilden einen Absatz. Leerzeilen, Listen, Ueberschriften,
 // Zitate und Code begrenzen ihn; deren Steuerzeichen bleiben ausserhalb
@@ -946,12 +946,13 @@ function noteFormatRanges(source: string, start = 0, end = source.length): { sta
   });
 }
 
-function noteColorSpans(source: string): NoteColorSpan[] {
+function noteColorSpans(source: string, attribute: "color" | "size" = "color"): NoteColorSpan[] {
   const spans: NoteColorSpan[] = [];
   for (const block of noteFormatRanges(source)) {
     const text = source.slice(block.start, block.end);
     const stack: { start: number; openEnd: number; color: string }[] = [];
-    const tokens = /`[^`]*`|\[color=(gray|red|orange|green|teal|blue|violet)\]|\[\/color\]/g;
+    const tokens = attribute === "color" ? /`[^`]*`|\[color=(gray|red|orange|green|teal|blue|violet)\]|\[\/color\]/g
+      : /`[^`]*`|\[size=(small|tiny)\]|\[\/size\]/g;
     let token: RegExpExecArray | null;
     while ((token = tokens.exec(text))) {
       if (isNoteMarkdownEscaped(text, token.index)) {
@@ -962,15 +963,16 @@ function noteColorSpans(source: string): NoteColorSpan[] {
       if (token[1]) stack.push({ start: block.start + token.index, openEnd: block.start + tokens.lastIndex, color: token[1] });
       else {
         const opening = stack.pop();
-        if (opening) spans.push({ ...opening, closeStart: block.start + token.index, end: block.start + tokens.lastIndex });
+        if (opening) spans.push({ ...opening, attribute, closeStart: block.start + token.index, end: block.start + tokens.lastIndex });
       }
     }
   }
   return spans;
 }
 
-function applyNoteTextColor(color: string): void {
-  if (color !== "default" && !Object.prototype.hasOwnProperty.call(noteTextColors(), color)) return;
+function applyNoteTextColor(color: string, attribute: "color" | "size" = "color"): void {
+  if (attribute === "size" ? !["default", "small", "tiny"].includes(color)
+      : color !== "default" && !Object.prototype.hasOwnProperty.call(noteTextColors(), color)) return;
   const editor = document.getElementById("note-content");
   if (!editor || !noteMarkdownEditing) return;
   const chosen = getNoteEditorSelection(editor);
@@ -980,7 +982,7 @@ function applyNoteTextColor(color: string): void {
   const originalSource = source;
   let selectionStart = chosen.start, selectionEnd = chosen.end, processed = false;
   for (const line of lines.reverse()) {
-    const spans = noteColorSpans(source);
+    const spans = noteColorSpans(source, attribute);
     const tags = spans.flatMap(span => [
       { start: span.start, end: span.openEnd }, { start: span.closeStart, end: span.end }
     ]);
@@ -995,13 +997,14 @@ function applyNoteTextColor(color: string): void {
     for (const tag of tags.filter(tag => tag.start >= line.start && tag.end <= line.end).sort((a, b) => b.start - a.start)) {
       body = body.slice(0, tag.start - line.start) + body.slice(tag.end - line.start);
     }
-    const open = color === "default" ? "" : "[color=" + color + "]";
-    const close = color === "default" ? "" : "[/color]";
-    const prefix = source.slice(0, line.start) + "[/color]".repeat(left.length) + open;
-    let updated = prefix + body + close + right.map(span => "[color=" + span.color + "]").join("") + source.slice(line.end);
+    const open = color === "default" ? "" : "[" + attribute + "=" + color + "]";
+    const close = color === "default" ? "" : "[/" + attribute + "]";
+    const prefix = source.slice(0, line.start) + ("[/" + attribute + "]").repeat(left.length) + open;
+    let updated = prefix + body + close + right.map(span => "[" + attribute + "=" + span.color + "]").join("") + source.slice(line.end);
     let from = prefix.length, to = from + body.length;
     // Beim Umfaerben einer ganzen Passage entstehen leere alte Huellen.
-    const empty = /\[color=(gray|red|orange|green|teal|blue|violet)\]\[\/color\]/;
+    const empty = attribute === "color" ? /\[color=(gray|red|orange|green|teal|blue|violet)\]\[\/color\]/
+      : /\[size=(small|tiny)\]\[\/size\]/;
     let match: RegExpExecArray | null;
     while ((match = empty.exec(updated))) {
       const index = match.index, length = match[0].length;
@@ -1016,7 +1019,7 @@ function applyNoteTextColor(color: string): void {
     source = updated;
   }
   const indicator = document.querySelector<HTMLElement>(".note-format-color-icon");
-  if (indicator) indicator.style.borderBottomColor = color === "default" ? "currentColor" : noteTextColors()[color];
+  if (indicator && attribute === "color") indicator.style.borderBottomColor = color === "default" ? "currentColor" : noteTextColors()[color];
   if (source === originalSource) return;
   renderNotePersonHighlights(editor, undefined, source);
   editor.focus();
@@ -1075,7 +1078,7 @@ type NoteMarkdownFormatSpan = {
 function noteMarkdownFormatSpans(source: string): NoteMarkdownFormatSpan[] {
   const result: NoteMarkdownFormatSpan[] = [];
   const visit = (text: string, base: number): void => {
-    const colors = noteColorSpans(text);
+    const colors = [...noteColorSpans(text), ...noteColorSpans(text, "size")];
     for (let cursor = 0; cursor < text.length;) {
       if (text[cursor] === "\\" && /^[!-/:-@\[-`{-~]$/.test(text[cursor + 1] || "")) { cursor += 2; continue; }
       const color = colors.find(span => span.start === cursor);
@@ -1128,7 +1131,7 @@ type NoteMarkdownRenderOptions = { readOnly?: boolean; imageUrl?: (imageId: stri
 function appendNoteMarkdown(parent: Node, text: string, checkboxCounter: { value: number }, options: NoteMarkdownRenderOptions = {}): void {
   let cursor = 0;
   let plainStart = 0;
-  const colors = noteColorSpans(text);
+  const colors = [...noteColorSpans(text), ...noteColorSpans(text, "size")];
   const flushPlain = (end: number) => {
     if (end > plainStart) appendNoteSemanticText(parent, text.slice(plainStart, end));
   };
@@ -1144,9 +1147,14 @@ function appendNoteMarkdown(parent: Node, text: string, checkboxCounter: { value
     if (color) {
       flushPlain(cursor);
       const span = document.createElement("span");
-      span.className = "note-text-color";
-      span.dataset.noteColor = color.color;
-      span.style.color = noteTextColors()[color.color];
+      if (color.attribute === "size") {
+        span.className = "note-text-size";
+        span.dataset.noteSize = color.color;
+      } else {
+        span.className = "note-text-color";
+        span.dataset.noteColor = color.color;
+        span.style.color = noteTextColors()[color.color];
+      }
       appendNoteMarkdown(span, text.slice(color.openEnd, color.closeStart), checkboxCounter, options);
       parent.appendChild(span);
       cursor = color.end; plainStart = cursor;
@@ -1466,6 +1474,25 @@ function renderNoteMarkdownInto(view: HTMLElement, source: string, options: Note
   appendParagraph();
   // Unvollstaendiger Codeblock bleibt sichtbar, statt Inhalt zu verlieren.
   if (inCode) appendCode();
+  // A block's default font creates a minimum line box even if every visible
+  // character on a wrapped line is smaller. Lower that strut only for sized
+  // blocks, while explicitly retaining the standard size of unsized runs.
+  for (const row of Array.from(rendered.querySelectorAll<HTMLElement>(".note-markdown-line"))) {
+    if (row.classList.contains("note-markdown-heading") || !row.querySelector("[data-note-size]")) continue;
+    row.dataset.noteLineSize = row.querySelector('[data-note-size="tiny"]') ? "tiny" : "small";
+    const preserveNormal = (parent: Node): void => {
+      for (const node of Array.from(parent.childNodes)) {
+        if (node instanceof HTMLElement && node.dataset.noteSize) continue;
+        if (node instanceof HTMLElement && node.querySelector("[data-note-size]")) preserveNormal(node);
+        else {
+          const run = document.createElement("span");
+          run.className = "note-normal-text";
+          parent.insertBefore(run, node);run.appendChild(node);
+        }
+      }
+    };
+    preserveNormal(row);
+  }
   view.replaceChildren(rendered);
 }
 
@@ -1521,7 +1548,7 @@ function applyNoteMarkdownFormat(marker: NoteMarkdownMarker): void {
     { start: span.start, end: span.openEnd }, { start: span.closeStart, end: span.end }
   ]);
   const metadata = new Uint8Array(source.length), covered = new Uint8Array(source.length);
-  for (const span of [...formats, ...noteColorSpans(source)]) {
+  for (const span of [...formats, ...noteColorSpans(source), ...noteColorSpans(source, "size")]) {
     metadata.fill(1, span.start, span.openEnd); metadata.fill(1, span.closeStart, span.end);
   }
   for (const span of target) covered.fill(1, span.openEnd, span.closeStart);
@@ -1645,6 +1672,12 @@ function setupNoteFormatToolbar(editor: HTMLElement): void {
   document.body.appendChild(toolbar);
   const headingToggle = document.getElementById("note-format-heading-toggle") as HTMLButtonElement | null;
   const headingMenu = document.getElementById("note-format-heading-menu") as HTMLElement | null;
+  const listToggle = document.getElementById("note-format-list-toggle");
+  const listMenu = document.getElementById("note-format-list-menu");
+  const closeList = (): void => {
+    if (listMenu) listMenu.hidden = true;
+    listToggle?.setAttribute("aria-expanded", "false");
+  };
   const colorToggle = document.getElementById("note-format-color-toggle");
   const colorMenu = document.getElementById("note-format-color-menu");
   const closeColor = (): void => {
@@ -1655,20 +1688,38 @@ function setupNoteFormatToolbar(editor: HTMLElement): void {
     if (headingMenu) headingMenu.hidden = true;
     if (headingToggle) headingToggle.setAttribute("aria-expanded", "false");
   };
+  const positionMenus = (): void => {
+    const viewportWidth = document.documentElement.clientWidth;
+    const viewportHeight = document.documentElement.clientHeight;
+    const toolbarRect = toolbar.getBoundingClientRect();
+    for (const [toggle, menu] of [[headingToggle, headingMenu], [listToggle, listMenu]]) {
+      if (!toggle || !menu || menu.hidden) continue;
+      const below = Math.max(0, viewportHeight - toolbarRect.bottom - 11);
+      const above = Math.max(0, toolbarRect.top - 11);
+      menu.style.maxHeight = `${Math.max(28, Math.max(below, above))}px`;
+      const rect = menu.getBoundingClientRect();
+      const left = Math.max(6, Math.min(toggle.getBoundingClientRect().left, viewportWidth - rect.width - 6));
+      const preferredTop = rect.height <= below || below >= above
+        ? toolbarRect.bottom + 5 : toolbarRect.top - rect.height - 5;
+      const top = Math.max(6, Math.min(preferredTop, viewportHeight - rect.height - 6));
+      menu.style.left = `${left}px`;
+      menu.style.top = `${top}px`;
+    }
+  };
   const update = (): void => {
     const selection = window.getSelection();
     if (!noteMarkdownEditing || !selection || selection.isCollapsed || selection.rangeCount === 0 ||
         !editor.contains(selection.getRangeAt(0).commonAncestorContainer) ||
         !selection.toString().trim()) {
       toolbar.hidden = true;
-      closeHeading(); closeColor();
+      closeHeading(); closeColor(); closeList();
       return;
     }
     const range = selection.getRangeAt(0);
     const imageButton = toolbar.querySelector<HTMLButtonElement>("[data-md-image]");
     if (imageButton) imageButton.disabled = !noteImageState || autosaveSuppressed;
     const rect = range.getBoundingClientRect();
-    if (!rect.width && !rect.height) { toolbar.hidden = true; closeHeading(); closeColor(); return; }
+    if (!rect.width && !rect.height) { toolbar.hidden = true; closeHeading(); closeColor(); closeList(); return; }
     toolbar.hidden = false;
     // Viewport statt Editorgrenzen; niemals die Auswahl ueberlagern.
     const gap = 7;
@@ -1685,6 +1736,7 @@ function setupNoteFormatToolbar(editor: HTMLElement): void {
       : Math.max(6, Math.min(viewportHeight - height - 6, below));
     toolbar.style.left = `${left}px`;
     toolbar.style.top = `${top}px`;
+    positionMenus();
   };
   document.addEventListener("selectionchange", () => window.requestAnimationFrame(update));
   window.addEventListener("resize", update);
@@ -1700,39 +1752,49 @@ function setupNoteFormatToolbar(editor: HTMLElement): void {
   headingToggle?.addEventListener("click", (event) => {
     event.stopPropagation();
     if (!headingMenu) return;
-    closeColor();
+    closeColor(); closeList();
     headingMenu.hidden = !headingMenu.hidden;
     headingToggle.setAttribute("aria-expanded", String(!headingMenu.hidden));
+    positionMenus();
   });
   colorToggle?.addEventListener("click", event => {
     event.stopPropagation();
     if (!colorMenu) return;
-    closeHeading();
+    closeHeading(); closeList();
     colorMenu.hidden = !colorMenu.hidden;
     colorToggle.setAttribute("aria-expanded", String(!colorMenu.hidden));
   });
+  listToggle?.addEventListener("click", event => {
+    event.stopPropagation();
+    if (!listMenu) return;
+    closeHeading(); closeColor();
+    listMenu.hidden = !listMenu.hidden;
+    listToggle.setAttribute("aria-expanded", String(!listMenu.hidden));
+    positionMenus();
+  });
   toolbar.addEventListener("click", (event) => {
     const button = (event.target as Element).closest("button") as HTMLButtonElement | null;
-    if (!button || button === headingToggle || button === colorToggle) return;
+    if (!button || button === headingToggle || button === colorToggle || button === listToggle) return;
     const marker = button.dataset.mdFormat as NoteMarkdownMarker | undefined;
     if (button.disabled) return;
     if (button.dataset.mdTask) applyNoteTaskList(button.dataset.mdTask === "done");
     else if (button.dataset.mdEscape) applyNoteMarkdownEscape();
     else if (button.dataset.mdImage) openNoteImageDialog(editor);
     else if (button.dataset.mdColor) applyNoteTextColor(button.dataset.mdColor);
+    else if (button.dataset.mdSize) applyNoteTextColor(button.dataset.mdSize, "size");
     else if (marker) applyNoteMarkdownFormat(marker);
     else if (button.dataset.mdLink) openNoteMarkdownLinkDialog(editor);
     else if (button.dataset.mdCode) applyNoteMarkdownInlineCode();
     else if (button.dataset.mdBlock) applyNoteMarkdownBlock(button.dataset.mdBlock);
-    closeHeading(); closeColor();
+    closeHeading(); closeColor(); closeList();
     update();
   });
   document.addEventListener("pointerdown", (event) => {
-    if (!toolbar.contains(event.target as Node)) { closeHeading(); closeColor(); }
+    if (!toolbar.contains(event.target as Node)) { closeHeading(); closeColor(); closeList(); }
   });
   toolbar.addEventListener("keydown", event => {
     if (event.key === "Escape") {
-      event.preventDefault(); closeHeading(); closeColor(); editor.focus();
+      event.preventDefault(); closeHeading(); closeColor(); closeList(); editor.focus();
     }
   });
 }
@@ -1863,7 +1925,7 @@ function applyNoteListStyle(kind: "ul" | "ol" | "open" | "done"): void {
   const selected = rows.filter(row => row.selected);
   if (!selected.length) return;
   const remove = (kind === "ul" || kind === "ol") && selected.every(row => row.kind === kind);
-  const spans = [...noteMarkdownFormatSpans(source), ...noteColorSpans(source)].sort((a, b) => a.start - b.start);
+  const spans = [...noteMarkdownFormatSpans(source), ...noteColorSpans(source), ...noteColorSpans(source, "size")].sort((a, b) => a.start - b.start);
   const crossing = (offset: number) => spans.filter(span => span.openEnd <= offset && span.closeStart > offset);
   let number = 0, outputOffset = 0, selectionStart = 0, selectionEnd = 0, seen = false;
   const updated = rows.map((row, index) => {
@@ -2144,28 +2206,8 @@ function setupButtons() {
     // einer kurzen Tipp-Pause abgeglichen; unveränderte Token bleiben im DOM.
     // Laufende Autocomplete-Ergänzungen behalten dabei ihre Verankerung.
 
-    // Checkbox: nur das unmittelbar vor dem Caret stehende '[' ersetzen.
-    // Kein innerText, kein kompletter DOM-Rewrite im Tastatur-Hotpath.
-    noteContent.addEventListener("beforeinput", (event) => {
-      if (event.inputType !== "insertText" || event.data !== "]" || event.isComposing) return;
-      const selection = window.getSelection();
-      if (!selection || !selection.isCollapsed || selection.rangeCount === 0) return;
-      const range = selection.getRangeAt(0);
-      const node = range.startContainer;
-      if (!(node instanceof Text) || !noteContent.contains(node)) return;
-      const offset = range.startOffset;
-      if (offset < 1 || node.data.charAt(offset - 1) !== "[") return;
-      event.preventDefault();
-      const taskPrefix = /(?:^|\n)[ \t]{0,3}(?:[-+*]|\d+[.)])[ \t]+\[$/.test(node.data.slice(0, offset));
-      node.replaceData(offset - 1, 1, taskPrefix ? "[ ]" : "□");
-      range.setStart(node, offset + (taskPrefix ? 2 : 0));
-      range.collapse(true);
-      selection.removeAllRanges();
-      selection.addRange(range);
-      scheduleAutosave();
-      scheduleAutocompleteUpdate();
-    });
-
+    // Literal brackets stay unchanged. Tasks use explicit Markdown markers
+    // (- [ ] / - [x]) or the formatting toolbar.
     noteContent.addEventListener("beforeinput", (event) => {
       if (event.inputType === "insertText" &&
           (event.data === "@" || event.data === "#") && !event.isComposing) {
@@ -2979,6 +3021,61 @@ function appendNoteSemanticText(parent: Node, text: string): void {
   if (end < text.length) parent.appendChild(document.createTextNode(text.substring(end)));
 }
 
+// Paint syntax without inserting editor spans: native text, selection, undo
+// and autocomplete retain their existing DOM boundaries.
+function findNoteMarkdownMarkers(text: string): { start: number; end: number }[] {
+  const ranges = [...noteMarkdownFormatSpans(text), ...noteColorSpans(text), ...noteColorSpans(text, "size")]
+    .flatMap(span => [{ start: span.start, end: span.openEnd }, { start: span.closeStart, end: span.end }]);
+  let offset = 0, fence = "";
+  for (const line of text.split("\n")) {
+    const code = line.match(/^[ \t]{0,3}(```[a-zA-Z0-9_+-]*|\/code)\s*$/);
+    if (code) {
+      ranges.push({ start: offset, end: offset + line.length });fence = fence ? "" : code[1];
+    } else if (!fence) {
+      const prefix = noteMarkdownStructuralPrefix(line);
+      if (prefix) ranges.push({ start: offset, end: offset + prefix });
+      if (/^\s*(?:---|___|\*\*\*)\s*$/.test(line)) ranges.push({ start: offset, end: offset + line.length });
+      for (let cursor = 0; cursor < line.length;) {
+        if (line[cursor] === "\\" && /^[!-/:-@\[-`{-~]$/.test(line[cursor + 1] || "")) {
+          ranges.push({ start: offset + cursor, end: offset + cursor + 1 });cursor += 2;continue;
+        }
+        const end = noteMarkdownAtomEnd(line, cursor);
+        if (end > cursor) {
+          if (line[cursor] === "`") {
+            ranges.push({ start: offset + cursor, end: offset + cursor + 1 }, { start: offset + end - 1, end: offset + end });
+          } else {
+            const labelEnd = line.indexOf("](", cursor);
+            const labelStart = cursor + (line[cursor] === "!" ? 2 : 1);
+            if (labelEnd >= labelStart) ranges.push({ start: offset + cursor, end: offset + labelStart }, { start: offset + labelEnd, end: offset + end });
+          }
+          cursor = end;
+        } else cursor++;
+      }
+    }
+    offset += line.length + 1;
+  }
+  return ranges.sort((a, b) => a.start - b.start || a.end - b.end);
+}
+
+function updateNoteMarkdownHighlights(editor: HTMLElement): void {
+  type SyntaxHighlight = { add: (range: Range) => void };
+  const registry = (CSS as unknown as { highlights?: Map<string, SyntaxHighlight> }).highlights;
+  const HighlightType = (window as unknown as { Highlight?: new () => SyntaxHighlight }).Highlight;
+  if (!registry || !HighlightType) return;
+  const highlight = new HighlightType();
+  const end = document.createRange();end.selectNodeContents(editor);end.collapse(false);
+  const source = getNoteEditorPrefix(editor, end);
+  for (const marker of findNoteMarkdownMarkers(source.text)) {
+    const first = source.segments.find(segment => segment.start <= marker.start && segment.start + segment.length > marker.start);
+    const last = source.segments.find(segment => segment.start < marker.end && segment.start + segment.length >= marker.end);
+    if (!first || !last) continue;
+    const range = document.createRange();
+    range.setStart(first.node, marker.start - first.start);range.setEnd(last.node, marker.end - last.start);
+    highlight.add(range);
+  }
+  registry.set("mailnotes-format-markers", highlight);
+}
+
 function renderNotePersonHighlights(
   editor: HTMLElement, caretOffset?: number, text = getEditorText("note-content")
 ): void {
@@ -2986,6 +3083,7 @@ function renderNotePersonHighlights(
   appendNoteSemanticText(fragment, text);
 
   editor.replaceChildren(fragment);
+  updateNoteMarkdownHighlights(editor);
 
   if (caretOffset !== undefined) {
     editor.focus();
@@ -3005,6 +3103,7 @@ function syncNotePersonHighlights(editor: HTMLElement, restoreCaret = true): voi
       current[index].classList.contains(token.kind === "person" ? "note-person-token" : "note-tag-token"));
 
   if (unchanged) {
+    updateNoteMarkdownHighlights(editor);
     // Native typing can extend an existing span without rebuilding the editor.
     expected.forEach((token, index) => {
       if (token.kind === "person") current[index].dataset.personName = token.name;
@@ -4356,7 +4455,7 @@ async function searchNotes(
 function readableSearchSnippet(value: string): string {
   // FTS markiert Treffer mit eckigen Klammern. Gekürzte Bildreferenzen
   // müssen ebenfalls vollständig aus der Vorschau verschwinden.
-  const text = value.replace(/\[color=(?:gray|red|orange|green|teal|blue|violet)\]|\[\/color\]/g,
+  const text = value.replace(/\[color=(?:gray|red|orange|green|teal|blue|violet)\]|\[\/color\]|\[size=(?:small|tiny)\]|\[\/size\]/g,
     (token, offset) => isNoteMarkdownEscaped(value, offset) ? token : "")
     .replace(/[\[\]]/g, (character, offset, original) => isNoteMarkdownEscaped(original, offset) ? character : "")
     .replace(/![^()\n]*\(mailnotes-image:[^)]*(?:\)|$)/g, " 🖼 Bild ")
@@ -5289,6 +5388,7 @@ function updateNoteMetaAfterSave(result: any): void {
   }
 
   setText("note-modified", formatDate(result.modifiedAt || now));
+  noteHistory.setSavedAt(result.modifiedAt || now);
 }
 
 function setAutosaveStatus(text: string): void {
@@ -7208,6 +7308,7 @@ function setNoteMeta(
   createdAt: any,
   modifiedAt: any
 ) {
+  noteHistory.setSavedAt(modifiedAt);
   setText(
     "note-created",
     formatDate(createdAt)

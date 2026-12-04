@@ -1,5 +1,7 @@
+import { HistorySnapshot, renderHistoryComparison } from "./noteHistoryDiff";
+
 export type HistoryContext = { mailNotesId: string; revision: number; key: string };
-type Snapshot = { content: string; links: string; images: { imageId: string }[]; fileLinks: { path: string; platform: string }[] };
+type Snapshot = HistorySnapshot;
 type Version = { number?: number; finalizedUtc?: string; id: string; createdUtc: string; provisional: boolean; snapshot?: Snapshot };
 // A grouping token, not an authentication credential. Older Office WebViews
 // can lack randomUUID even though the rest of the add-in is supported.
@@ -17,6 +19,12 @@ export class NoteHistoryClient {
   private settingBusy = false;
   private number = 0;
   private finalizedUtc = "";
+  private savedAt = "";
+  setSavedAt(value: unknown) {
+    const date = value ? new Date(String(value)) : null;
+    this.savedAt = date && Number.isFinite(date.getTime()) ? date.toISOString() : "";
+    this.paintLabel();
+  }
   private draft = false;
   private editSerial = 0;
   private labelSequence = 0;
@@ -26,7 +34,14 @@ export class NoteHistoryClient {
   }
   private paintLabel() {
     const label = document.getElementById("note-version-label");if (!label) return;
-    label.hidden = !this.supported || !this.enabled || (!this.number && !this.draft);
+    if (!this.supported || !this.enabled) {
+      const saved = this.savedAt ? new Date(this.savedAt) : null;
+      label.hidden = !saved;
+      label.textContent = saved ? "Gespeichert: " + saved.toLocaleDateString("de-DE") + ", " + saved.toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" }) + " Uhr" : "";
+      label.title = "Letzte Speicherung der Notiz";
+      return;
+    }
+    label.hidden = !this.number && !this.draft;
     const number = this.number + (this.draft ? 1 : 0);
     const stamp = !this.draft && this.finalizedUtc ? new Date(this.finalizedUtc) : null;
     const date = stamp && Number.isFinite(stamp.getTime()) ? stamp.toLocaleDateString("de-DE") + ", " + stamp.toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" }) + " Uhr" : "";
@@ -47,7 +62,11 @@ export class NoteHistoryClient {
   constructor(private options: { url: string; context: () => HistoryContext | null; flush: () => Promise<boolean>; reload: () => Promise<void>; render?: (target: HTMLElement, source: string, imageUrl: (imageId: string) => string | null) => void; notice?: (message: string) => void }) {}
   private async request(path: string, values?: Record<string, string>, keepalive = false): Promise<any> {
     const response = await fetch(this.options.url + path, values ? { method: "POST", body: new URLSearchParams(values), keepalive } : {});
-    if (!response.ok) throw new Error(response.status === 409 ? "Die Notiz wurde inzwischen geändert. Bitte neu öffnen und erneut versuchen." : "Versionsverlauf nicht verfügbar (HTTP " + response.status + ").");
+    if (!response.ok) {
+      const error = new Error(response.status === 409 ? "Die Notiz wurde inzwischen geändert. Bitte neu öffnen und erneut versuchen." : "Versionsverlauf nicht verfügbar (HTTP " + response.status + ").");
+      const detail = await response.json().catch(() => ({}));
+      Object.assign(error, { status: response.status, code: detail.error });throw error;
+    }
     return response.json();
   }
   private status(value: string) { const status = document.getElementById("versioning-status"); if (status) status.textContent = value; }
@@ -112,18 +131,54 @@ export class NoteHistoryClient {
     } catch (error) { this.status(error instanceof Error ? error.message : String(error)); }
     finally { this.settingBusy = false;this.paint(); }
   }
+  private imageUrl(snapshot: Snapshot, mailId: string, versionId?: string): (id: string) => string | null {
+    return id => (snapshot.images || []).some(image => image.imageId.toLowerCase() === id.toLowerCase())
+      ? this.options.url + (versionId ? "/note/versions/image?" : "/note/image?") + new URLSearchParams({ mailNotesId: mailId, ...(versionId ? { versionId } : {}), imageId: id }) : null;
+  }
+  private async comparisonSnapshot(context: HistoryContext, baselineId: string): Promise<{ snapshot: Snapshot; imageUrl: (id: string) => string | null }> {
+    if (baselineId) {
+      try {
+        // BeginEdit already captured this complete, immutable opening state
+        // atomically, including image hashes and file links. Reading it does
+        // not create a version or alter the active edit.
+        const data = await this.request("/note/versions/item?" + new URLSearchParams({ mailNotesId: context.mailNotesId, versionId: baselineId }));
+        if (typeof data.snapshot?.content !== "string") throw new Error("Der aktuelle Notizstand konnte nicht geladen werden.");
+        return { snapshot: data.snapshot, imageUrl: this.imageUrl(data.snapshot, context.mailNotesId, baselineId) };
+      } catch (error) { const failure = error as { status?: number; code?: string };if (failure.status !== 404 && failure.code !== "version_not_found") throw error; }
+    }
+    // Existing histories can also be inspected with recording disabled.
+    const note = await this.request("/note?" + new URLSearchParams({ mailNotesId: context.mailNotesId }));
+    if (!note.found) return { snapshot: { content: "", links: "[]", images: [], fileLinks: [] }, imageUrl: () => null };
+    if (note.revision !== context.revision) throw new Error("Die aktuelle Notiz wurde inzwischen geändert. Bitte den Verlauf erneut öffnen.");
+    const response = await fetch(this.options.url + "/filelinks?" + new URLSearchParams({ mailNotesId: context.mailNotesId }), { headers: { "X-MailNotes-FileLinks": "1" } });
+    if (!response.ok) throw new Error("Dateiverknüpfungen für den Vergleich konnten nicht geladen werden.");
+    const files = await response.json();if (!files.ok || !Array.isArray(files.files)) throw new Error("Dateiverknüpfungen für den Vergleich konnten nicht geladen werden.");
+    const snapshot: Snapshot = { content: note.content || "", links: note.links || "[]", images: note.images || [], fileLinks: files.files.map(file => ({ path: file.path })) };
+    return { snapshot, imageUrl: this.imageUrl(snapshot, context.mailNotesId) };
+  }
   async show() {
     if (document.getElementById("note-history-dialog")) return;
     try {
       if (!await this.options.flush()) throw new Error("Bitte zuerst den nicht gespeicherten Stand sichern.");
       const current = this.options.context();if (!current) return;
       await this.leave();this.sessionId = makeHistorySessionId();await this.begin();await this.refreshLabel();
+      const comparisonBaseline = this.enabled ? "B:" + this.sessionId : "";
+      let comparison: ReturnType<NoteHistoryClient["comparisonSnapshot"]> | undefined;
       const data = await this.request("/note/versions?" + new URLSearchParams({ mailNotesId: current.mailNotesId }));
       if (this.options.context()?.key !== current.key) return;
       const dialog = document.createElement("dialog");dialog.id = "note-history-dialog";dialog.className = "note-history-dialog";dialog.setAttribute("aria-labelledby", "note-history-title");
       const title = document.createElement("h3");title.id = "note-history-title";title.textContent = "Versionsverlauf";
       const caption = document.createElement("p");caption.textContent = "Frühere Bearbeitungsstände. Beim Wiederherstellen bleibt der aktuelle Stand als Rückfallmöglichkeit erhalten.";
       const select = document.createElement("select");select.setAttribute("aria-label", "Bearbeitungsstand auswählen");
+      let mode: "preview" | "compare" = "preview";
+      const modes = document.createElement("div");modes.className = "note-history-modes";modes.setAttribute("role", "group");modes.setAttribute("aria-label", "Darstellung");
+      const previewMode = document.createElement("button");previewMode.type = "button";previewMode.textContent = "Vorschau";previewMode.setAttribute("aria-pressed", "true");
+      const compareMode = document.createElement("button");compareMode.type = "button";compareMode.textContent = "Vergleich";compareMode.setAttribute("aria-pressed", "false");
+      modes.append(previewMode, compareMode);
+      const legend = document.createElement("div");legend.className = "note-history-legend";legend.hidden = true;
+      const added = document.createElement("span");added.className = "note-history-added";added.textContent = "+ Hinzugefügt";
+      const removed = document.createElement("span");removed.className = "note-history-removed";removed.textContent = "− Entfernt";
+      const scope = document.createElement("div");scope.className = "note-history-compare-scope";scope.textContent = "Ausgewählter Stand → aktuelle Notiz beim Öffnen";legend.append(scope, added, removed);
       const preview = document.createElement("div");preview.className = "note-markdown-view note-history-preview";preview.setAttribute("role", "region");preview.tabIndex = 0;preview.setAttribute("aria-label", "Inhalt des früheren Stands");
       const attachments = document.createElement("div");attachments.className = "note-history-attachments";
       const feedback = document.createElement("div");feedback.setAttribute("role", "status");
@@ -138,34 +193,47 @@ export class NoteHistoryClient {
       }
       let paintSequence = 0;
       const paint = async () => {
-        const sequence = ++paintSequence;
-        const version = versions[Number(select.value)];attachments.replaceChildren();restore.disabled = true;
-        preview.replaceChildren();
+        const sequence = ++paintSequence, comparing = mode === "compare";
+        const valid = () => {
+          if (sequence !== paintSequence || !dialog.isConnected) return false;
+          if (this.options.context()?.key !== current.key) { feedback.textContent = "Die E-Mail wurde gewechselt. Bitte den Verlauf erneut öffnen.";restore.disabled = true;return false; }
+          return true;
+        };
+        previewMode.setAttribute("aria-pressed", String(!comparing));compareMode.setAttribute("aria-pressed", String(comparing));legend.hidden = !comparing;
+        preview.classList.toggle("note-history-diff", comparing);preview.setAttribute("aria-label", comparing ? "Vergleich des früheren Stands mit der aktuellen Notiz" : "Inhalt des früheren Stands");
+        const version = versions[Number(select.value)];attachments.replaceChildren();restore.disabled = true;preview.replaceChildren();
+        if (this.options.context()?.key !== current.key) { feedback.textContent = "Die E-Mail wurde gewechselt. Bitte den Verlauf erneut öffnen.";return; }
         if (!version) { feedback.textContent = "Noch keine früheren Bearbeitungsstände vorhanden.";return; }
         feedback.textContent = "Lädt …";
-        if (!version.snapshot) {
-          try {
+        try {
+          if (!version.snapshot) {
             const item = await this.request("/note/versions/item?" + new URLSearchParams({ mailNotesId: current.mailNotesId, versionId: version.id }));
-            if (sequence !== paintSequence || !dialog.isConnected) return;
-            version.snapshot = item.snapshot;
-          } catch (error) { if (sequence === paintSequence) feedback.textContent = error instanceof Error ? error.message : String(error);return; }
-        }
-        const snapshot = version.snapshot;
-        const historicalImageUrl = (imageId: string) => (snapshot.images || []).some(image => image.imageId.toLowerCase() === imageId.toLowerCase())
-          ? this.options.url + "/note/versions/image?" + new URLSearchParams({ mailNotesId: current.mailNotesId, versionId: version.id, imageId }) : null;
-        if (this.options.render) this.options.render(preview, snapshot.content, historicalImageUrl);
-        else preview.textContent = snapshot.content;
-        restore.disabled = false;feedback.textContent = "";
-        for (const file of version.snapshot.fileLinks || []) { const line = document.createElement("div");line.textContent = file.path;attachments.appendChild(line); }
-        if (snapshot.links && snapshot.links !== "[]") {
-          let links: unknown;try { links = JSON.parse(snapshot.links); } catch { links = [snapshot.links]; }
-          if (Array.isArray(links)) for (const link of links) {
-            const value = typeof link === "string" ? link : link && typeof link.url === "string" ? link.url : "";
-            if (value) { const line = document.createElement("div");line.textContent = value;attachments.appendChild(line); }
+            if (!valid()) return;version.snapshot = item.snapshot;
           }
-        }
+          const snapshot = version.snapshot, historicalImageUrl = this.imageUrl(snapshot, current.mailNotesId, version.id);
+          const render = this.options.render || ((target: HTMLElement, source: string) => { target.textContent = source; });
+          if (comparing) {
+            if (!comparison) comparison = this.comparisonSnapshot(current, comparisonBaseline).catch(error => { comparison = undefined;throw error; });
+            const latest = await comparison;if (!valid()) return;
+            const result = renderHistoryComparison(preview, snapshot, latest.snapshot, render, historicalImageUrl, latest.imageUrl);
+            feedback.textContent = result.coarse ? "Größere Änderungen werden abschnittsweise markiert." : result.changed ? "" : result.sourceChanged ? "Die Darstellung ist unverändert." : "Keine Änderungen gegenüber der aktuellen Notiz.";
+          } else {
+            render(preview, snapshot.content, historicalImageUrl);feedback.textContent = "";
+            for (const file of snapshot.fileLinks || []) { const line = document.createElement("div");line.textContent = file.path;attachments.appendChild(line); }
+            if (snapshot.links && snapshot.links !== "[]") {
+              let links: unknown;try { links = JSON.parse(snapshot.links); } catch { links = snapshot.links.split(/\r?\n/); }
+              if (Array.isArray(links)) for (const link of links) {
+                const value = typeof link === "string" ? link : link && typeof link.url === "string" ? link.url : "";
+                if (value) { const line = document.createElement("div");line.textContent = value;attachments.appendChild(line); }
+              }
+            }
+          }
+          if (valid()) restore.disabled = false;
+        } catch (error) { if (valid()) feedback.textContent = error instanceof Error ? error.message : String(error); }
       };
       select.onchange = () => { void paint(); };
+      previewMode.onclick = () => { mode = "preview";void paint(); };
+      compareMode.onclick = () => { mode = "compare";void paint(); };
       restore.onclick = async () => {
         const version = versions[Number(select.value)];if (!version) return;
         restore.disabled = true;close.disabled = true;
@@ -178,7 +246,7 @@ export class NoteHistoryClient {
         } catch (error) { feedback.textContent = error instanceof Error ? error.message : String(error);restore.disabled = false;close.disabled = false; }
       };
       dialog.addEventListener("cancel", event => { if (close.disabled) event.preventDefault();else dialog.remove(); });
-      actions.append(restore, close);dialog.append(title, caption, select, preview, attachments, feedback, actions);document.body.appendChild(dialog);void paint();dialog.showModal();close.focus();
+      actions.append(restore, close);dialog.append(title, caption, select, modes, legend, preview, attachments, feedback, actions);document.body.appendChild(dialog);void paint();dialog.showModal();close.focus();
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       this.status(message);this.options.notice?.(message);

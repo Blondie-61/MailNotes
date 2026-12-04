@@ -8,6 +8,71 @@ window.__mnToolbarTestDone=(async()=>{try {
         noteMarkdownEditing=true;editor.hidden=false;view.hidden=true;setEditorText('note-content',raw);
         setNoteToolSelection(editor,start,end);editor.dispatchEvent(new MouseEvent("mouseup",{bubbles:true}));await tick();
     };
+    const syntax='**Fett** [size=tiny]*klein*[/size] [color=red]Rot[/color] #Software @Steffen Krause';
+    await edit(syntax);
+    const htmlBefore=editor.innerHTML,selectionBefore=window.getSelection().getRangeAt(0).cloneRange();
+    updateNoteMarkdownHighlights(editor);
+    assert(editor.innerHTML===htmlBefore&&text()===syntax,'syntax highlighting never changes editor DOM or raw text');
+    const currentSelection=window.getSelection().getRangeAt(0);
+    assert(currentSelection.startContainer===selectionBefore.startContainer&&currentSelection.startOffset===selectionBefore.startOffset&&currentSelection.endContainer===selectionBefore.endContainer&&currentSelection.endOffset===selectionBefore.endOffset,'syntax paint preserves native selection');
+    const highlight=CSS.highlights.get('mailnotes-format-markers');
+    const marked=Array.from(highlight,range=>range.toString());
+    assert(marked.includes('[size=tiny]')&&marked.includes('[/size]')&&marked.includes('[color=red]')&&marked.includes('**')&&marked.includes('*'),'size/color/emphasis markers highlighted');
+    assert(!marked.some(value=>value.includes('Software')||value.includes('Steffen')||value==='klein'),'content/tags/people keep existing colors');
+    await edit('- [ ] Aufgabe\n\n`**Code**`\n\n\\*literal\\*');
+    const syntaxRanges=Array.from(CSS.highlights.get('mailnotes-format-markers'),range=>range.toString());
+    assert(syntaxRanges.includes('- [ ] ')&&syntaxRanges.includes('`')&&!syntaxRanges.includes('**'),'task prefixes/inline code delimiters highlighted but code content ignored');
+    editor.innerHTML='[size=tiny]erste<div>zweite[/size]</div>';setNoteEditorCaret(editor,10);
+    const nativeText=text();updateNoteMarkdownHighlights(editor);
+    assert(text()===nativeText&&Array.from(CSS.highlights.get('mailnotes-format-markers'),range=>range.toString()).includes('[/size]'),'native editor block offsets remain correct');
+    await edit('Erste Zeile\nZweite Zeile');
+    const headingToggle=document.getElementById('note-format-heading-toggle'),listToggle=document.getElementById('note-format-list-toggle');
+    toolbar.style.maxWidth='285px';
+    for (const side of ['left','right']) {
+      toolbar.style.left=(side==='left'?6:document.documentElement.clientWidth-toolbar.getBoundingClientRect().width-6)+'px';
+      for (const edge of ['top','bottom']) {
+        toolbar.style.top=(edge==='top'?6:document.documentElement.clientHeight-toolbar.getBoundingClientRect().height-6)+'px';
+        for (const toggle of [headingToggle,listToggle]) {
+          toggle.click();
+          const menu=document.getElementById(toggle===headingToggle?'note-format-heading-menu':'note-format-list-menu');
+          const rect=menu.getBoundingClientRect();
+          assert(!menu.hidden&&rect.left>=5&&rect.right<=document.documentElement.clientWidth-5&&rect.top>=5&&rect.bottom<=document.documentElement.clientHeight-5,'wrapped menu stays inside viewport '+side+' '+edge+' '+toggle.id);
+          toggle.click();
+        }
+      }
+    }
+    toolbar.style.maxWidth='';editor.dispatchEvent(new MouseEvent('mouseup',{bubbles:true}));
+    headingToggle.click();assert(!document.getElementById('note-format-heading-menu').hidden,'font menu opens');
+    listToggle.click();assert(document.getElementById('note-format-heading-menu').hidden&&!document.getElementById('note-format-list-menu').hidden,'list menu closes font menu');
+    toolbar.querySelector('[data-md-block="ul"]').click();
+    assert(text()==='- Erste Zeile Zweite Zeile'&&document.getElementById('note-format-list-menu').hidden,'list dropdown preserves paragraph semantics and closes');
+    await edit('**Rot** und *kursiv*\nzweite Zeile');
+    toolbar.querySelector('[data-md-size="small"]').click();
+    assert(text()==='[size=small]**Rot** und *kursiv*\nzweite Zeile[/size]','small uses one paragraph wrapper');
+    showNoteMarkdownView();assert(view.querySelector('[data-note-size="small"] strong')&&view.querySelector('em'),'size keeps rich formatting');
+    assert(parseFloat(getComputedStyle(view.querySelector('[data-note-size="small"]')).fontSize)<parseFloat(getComputedStyle(view).fontSize),'small is smaller than standard');
+    const smallParagraph=view.querySelector('.note-markdown-paragraph');
+    const smallHeight=smallParagraph.getBoundingClientRect().height;
+    assert(Math.abs(smallHeight-2*12*1.4)<2,'small two-line paragraph uses small line height '+smallHeight);
+    const sized=text();await edit(sized);toolbar.querySelector('[data-md-size="tiny"]').click();
+    assert(text()==='[size=tiny]**Rot** und *kursiv*\nzweite Zeile[/size]','resizing replaces old size');
+    showNoteMarkdownView();assert(getComputedStyle(view.querySelector('[data-note-size="tiny"]')).fontSize==='10px','very small preview');
+    assert(Math.abs(view.querySelector('.note-markdown-paragraph').getBoundingClientRect().height-2*10*1.4)<2,'tiny lines shrink to their font height');
+    setEditorText('note-content','Normal\n[size=tiny]klein\nnoch klein[/size]\nNormal');showNoteMarkdownView();
+    assert(view.querySelectorAll('.note-normal-text').length===2,'mixed paragraphs keep normal runs explicit');
+    assert(getComputedStyle(view.querySelector('.note-normal-text')).fontSize==='14px','normal text retains standard size');
+    assert(view.textContent==='Normal\nklein\nnoch klein\nNormal','layout must preserve all text and line breaks');
+    setEditorText('note-content','[size=tiny]**Rot** und *kursiv*\nzweite Zeile[/size]');
+    await edit(text());toolbar.querySelector('[data-md-size="default"]').click();
+    assert(text()==='**Rot** und *kursiv*\nzweite Zeile','standard removes size while preserving formatting');
+    await edit('[size=small]eins zwei drei[/size]',17,21);toolbar.querySelector('[data-md-size="tiny"]').click();
+    showNoteMarkdownView();assert(view.textContent==='eins zwei drei'&&view.querySelector('[data-note-size="tiny"]')?.textContent==='zwei','partial resize keeps surrounding sizes');
+    setEditorText('note-content','[size=evil]Text[/size]');showNoteMarkdownView();assert(!view.querySelector('[data-note-size]')&&view.textContent.includes('[size=evil]'),'unknown sizes stay literal');
+    assert(readableSearchSnippet('[size=small]Suchtext[/size]')==='Suchtext','search hides size markup');
+    await edit('[color=red]**Fett** und *kursiv*[/color]');toolbar.querySelector('[data-md-size="small"]').click();
+    showNoteMarkdownView();assert(view.querySelector('[data-note-size="small"] [data-note-color="red"] strong')&&view.querySelector('em'),'size composes with color/bold/italic');
+    await edit(text());toolbar.querySelector('[data-md-format="*"]').click();showNoteMarkdownView();assert(!view.textContent.includes('[size=')&&!view.textContent.includes('[color='),'format toggles preserve style wrappers');
+
     await edit('Erste Aufgabe\n\nZweite Aufgabe');
     assert(!toolbar.hidden,'toolbar appears for marked text');
     toolbar.querySelector('[data-md-task="open"]').click();

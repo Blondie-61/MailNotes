@@ -1,5 +1,5 @@
 module.exports = {
-  version: "1.4.0.0",
+  version: "1.4.1.1",
 
   development: {
     baseUrl: "https://localhost:3000/",
