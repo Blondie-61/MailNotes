@@ -59,7 +59,7 @@ export class NoteHistoryClient {
     if (serial === this.editSerial) this.draft = data.pending === true;
     this.paintLabel();
   }
-  constructor(private options: { url: string; context: () => HistoryContext | null; flush: () => Promise<boolean>; reload: () => Promise<void>; render?: (target: HTMLElement, source: string, imageUrl: (imageId: string) => string | null) => void; notice?: (message: string) => void }) {}
+  constructor(private options: { url: string; context: () => HistoryContext | null; flush: () => Promise<boolean>; reload: () => Promise<void>; locked?: () => boolean; render?: (target: HTMLElement, source: string, imageUrl: (imageId: string) => string | null) => void; notice?: (message: string) => void }) {}
   private async request(path: string, values?: Record<string, string>, keepalive = false): Promise<any> {
     const response = await fetch(this.options.url + path, values ? { method: "POST", body: new URLSearchParams(values), keepalive } : {});
     if (!response.ok) {
@@ -189,7 +189,7 @@ export class NoteHistoryClient {
       for (let index = 0; index < versions.length; index++) {
         const version = versions[index];
         const option = document.createElement("option");option.value = String(index);
-        option.textContent = (version.number ? "Version " + version.number : "Früherer Stand") + " · " + new Date(version.finalizedUtc || version.createdUtc).toLocaleString("de-DE", { year: "numeric", month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" }) + " Uhr" + (version.provisional ? version.id.charAt(0) === "B" ? " · Ausgangsstand (vorläufig)" : " · Zwischenstand (vorläufig)" : "");select.appendChild(option);
+        option.textContent = (/^\d+:delete:/.test(version.id) ? "Stand vor dem Löschen" : version.number ? "Version " + version.number : "Früherer Stand") + " · " + new Date(version.finalizedUtc || version.createdUtc).toLocaleString("de-DE", { year: "numeric", month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" }) + " Uhr" + (version.provisional ? version.id.charAt(0) === "B" ? " · Ausgangsstand (vorläufig)" : " · Zwischenstand (vorläufig)" : "");select.appendChild(option);
       }
       let paintSequence = 0;
       const paint = async () => {
@@ -228,13 +228,14 @@ export class NoteHistoryClient {
               }
             }
           }
-          if (valid()) restore.disabled = false;
+          if (valid()) { restore.disabled = this.options.locked?.() === true;restore.title = restore.disabled ? "Bitte die Notiz zuerst entsperren." : ""; }
         } catch (error) { if (valid()) feedback.textContent = error instanceof Error ? error.message : String(error); }
       };
       select.onchange = () => { void paint(); };
       previewMode.onclick = () => { mode = "preview";void paint(); };
       compareMode.onclick = () => { mode = "compare";void paint(); };
       restore.onclick = async () => {
+        if (this.options.locked?.()) { feedback.textContent = "Bitte die Notiz zuerst entsperren.";return; }
         const version = versions[Number(select.value)];if (!version) return;
         restore.disabled = true;close.disabled = true;
         try {

@@ -33,7 +33,10 @@
     "test:autocomplete": "node scripts/test-note-autocomplete.cjs",
     "test:highlights": "node scripts/test-note-highlights.cjs",
     "test:office-markdown": "node scripts/test-note-highlights.cjs --office-ajax",
-    "test:versions": "node scripts/test-note-history.cjs"
+    "test:versions": "node scripts/test-note-history.cjs",
+    "test:appearance": "node scripts/test-icon-appearance.cjs",
+    "test:note-lock": "node scripts/test-note-lock.cjs",
+    "test:auto-lock": "node scripts/test-note-auto-lock.cjs"
   },
   "dependencies": {
     "core-js": "^3.36.0",

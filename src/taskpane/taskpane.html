@@ -23,7 +23,8 @@
 
         <header class="app-header">
             <div class="app-logo">
-                <img src="../../assets/logo-filled.png" alt="" />
+                <img id="mailnotes-logo" src="../../assets/logo-color.png" alt="" />
+                <span id="mailnotes-update-badge" class="app-update-badge" hidden title="Ein Update ist verfügbar" role="img" aria-label="Ein Update ist verfügbar"></span>
             </div>
 
             <div class="app-title">
@@ -64,6 +65,18 @@
         <button id="btn-database-path" class="info-database-button" type="button">Pfad ändern …</button>
       </div>
       <div class="info-separator"></div>
+      <div id="appearance-settings" class="info-category-settings" hidden>
+        <div class="info-category-field">
+          <label for="icon-style">Agent-Symbol</label>
+          <select id="icon-style"><option value="monochrome">Schwarz-Weiß</option><option value="color">Farbe</option></select>
+        </div>
+        <div id="icon-style-status" class="info-category-status" role="status"></div>
+      </div>
+      <div id="auto-lock-settings" class="info-category-settings" hidden>
+        <label class="info-category-enabled"><input id="auto-lock-enabled" type="checkbox" /><span>Nach Bearbeitung automatisch sperren</span></label>
+        <p class="versioning-hint">Sperrt geänderte Notizen beim Verlassen nach erfolgreicher Speicherung. Die Inhalte werden nicht verschlüsselt.</p>
+        <div id="auto-lock-status" class="info-category-status" role="status"></div>
+      </div>
       <div id="versioning-settings" class="info-category-settings" hidden>
         <label class="info-category-enabled"><input id="versioning-enabled" type="checkbox" /><span>Versionsverlauf aktivieren</span></label>
         <p class="versioning-hint">Bewahrt frühere Bearbeitungsstände Deiner Notizen auf.</p>
@@ -181,7 +194,7 @@
 
         </section>
 
-        <section class="card">
+        <section id="note-card" class="card">
 
             <div class="note-title-row">
                 <div class="section-title">Notiz</div>
@@ -192,6 +205,7 @@
                         </svg>
                     </button>
                     <button id="btn-note-history" class="note-workflow-button" type="button" title="Versionsverlauf" aria-label="Versionsverlauf" hidden><svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 11a9 9 0 1 1 2.5 7"/><path d="M3 4v7h7M12 7v5l3 2"/></svg></button>
+                    <button id="btn-note-lock" class="note-workflow-button" type="button" title="Notiz sperren" aria-label="Notiz sperren" aria-pressed="false" hidden></button>
                     <button id="btn-note-reminder" class="note-workflow-button" type="button" title="Wiedervorlage setzen" aria-label="Wiedervorlage setzen" hidden>↺</button>
                     <button id="btn-note-completed" class="note-workflow-button" type="button" title="Als erledigt markieren" aria-label="Als erledigt markieren" aria-pressed="false" hidden>✓</button>
                     <button id="btn-note-favorite" class="note-favorite-button" type="button" title="Als Favorit markieren" aria-label="Als Favorit markieren" aria-pressed="false" disabled>♡</button>

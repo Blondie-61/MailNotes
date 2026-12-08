@@ -10,7 +10,7 @@ const functions=ast.statements.filter(n=>ts.isFunctionDeclaration(n)&&names.incl
 // Reproduce that host behavior only inside the isolated browser test.
 const officeAjax=(process.env.MAILNOTES_TEST_OFFICE_AJAX==='1'||process.argv.includes('--office-ajax')) ? `String.prototype.startsWith=function(prefix){return this.substr(0,prefix.length)===prefix;};` : '';
 const setup=`
-const AgentUrl='https://localhost:48571';
+const AgentUrl='https://localhost:48571';const noteLock={readOnly:false,locked:false};
 const PERSON_NAME_LETTER=new RegExp('^\\\\p{L}$','u');const pendingNoteAutocomplete=new Set();let itemChangeSequence=1,autosaveSuppressed=false,noteMarkdownImageDialogOpen=false,noteMarkdownEditing=false,noteImageState=null,currentMailNotesId='';
 let toolStatus="";function setAutosaveStatus(value){toolStatus=value;}function mnMarkdownDiag(){}let savedTaskText="",taskSaves=0;function scheduleAutosave(){taskSaves++;savedTaskText=getEditorText("note-content");}function traceNoteMarkdownRender(){}function assert(v,m){if(!v)throw Error(m);}
 `;
