@@ -5,11 +5,12 @@ try {
  const source=fs.readFileSync(root+'/src/taskpane/noteLock.ts','utf8').replace(/\bexport /g,'');
  const outlook=fs.readFileSync(root+'/src/taskpane/outlook.ts','utf8'),ast=ts.createSourceFile('outlook.ts',outlook,ts.ScriptTarget.Latest,true);
  const paint=ast.statements.find(n=>ts.isFunctionDeclaration(n)&&n.name?.text==='paintNoteLock').getText(ast);
+ const status=ast.statements.find(n=>ts.isFunctionDeclaration(n)&&n.name?.text==='setAutosaveStatus').getText(ast);
  const tests=`
  const assert=(v,m)=>{if(!v)throw Error(m)};
  const wait=()=>new Promise(r=>setTimeout(r,25));
  let context={mailNotesId:'A',revision:1,key:'A:1'},flushOK=true,fail=false,hold=false,release,posts=[],notices=[],applied=0;
- let noteMarkdownEditing=false;
+ let noteMarkdownEditing=false,autosaveStatusClearTimer;const setText=(id,text)=>{document.getElementById(id).textContent=text};
  const closeNoteAutocomplete=()=>{},updateFavoriteButton=()=>{},updateNoteWorkflowUI=()=>{},renderNoteMarkdownView=()=>{},showNoteMarkdownView=()=>{noteMarkdownEditing=false};
  localStorage.removeItem('mailnotes-edit-lock-notice-v1');
  window.fetch=async(url,options)=>{
@@ -36,10 +37,11 @@ try {
  flushOK=true;fail=true;button.click();await wait();assert(!noteLock.locked&&!noteLock.busy&&notices.at(-1).includes('inzwischen'),'conflict leaves unlocked editor and explains');
  fail=false;hold=true;button.click();await wait();const before=applied;context={mailNotesId:'B',revision:7,key:'B:2'};release();await wait();assert(applied===before&&!noteLock.locked,'late lock response cannot lock different displayed note');
  noteLock.setLocked(true);noteMarkdownEditing=true;noteLock.paint();assert(!noteMarkdownEditing,'locked note returns to preview');
+ setAutosaveStatus('Notiz entsperrt',20);await new Promise(r=>setTimeout(r,45));assert(document.getElementById('autosave-status').textContent==='','success status fades');setAutosaveStatus('Notiz gesperrt',20);setAutosaveStatus('Speichern fehlgeschlagen');await new Promise(r=>setTimeout(r,45));assert(document.getElementById('autosave-status').textContent==='Speichern fehlgeschlagen','old success timer cannot clear newer error');
  document.getElementById('result').textContent='PASS note lock: first-use notice/cancel, flushed revision, readonly/copy, unlock, failed flush, conflict and mail-switch race';
  }catch(e){document.getElementById('result').textContent='FAIL '+e.stack;}})();`;
- const js=ts.transpileModule(source+'\n'+paint+'\n'+tests,{compilerOptions:{target:ts.ScriptTarget.ES2020}}).outputText;
- const file=path.join(temp,'test.html');fs.writeFileSync(file,'<!doctype html><meta charset="utf-8"><button id="btn-note-lock" hidden></button><div id="note-content" contenteditable="true"></div><textarea id="note-links"></textarea><input id="link-input"><button id="btn-add-link"></button><div id="links-list"><button class="link-action" id="remove-link"><span class="icon-delete">×</span></button><button class="link-action" id="copy-link">Copy</button></div><div id="note-format-toolbar"></div><pre id="result">RUNNING</pre><script>'+js+'</script>');
+ const js=ts.transpileModule(source+'\n'+paint+'\n'+status+'\n'+tests,{compilerOptions:{target:ts.ScriptTarget.ES2020}}).outputText;
+ const file=path.join(temp,'test.html');fs.writeFileSync(file,'<!doctype html><meta charset="utf-8"><button id="btn-note-lock" hidden></button><div id="note-content" contenteditable="true"></div><textarea id="note-links"></textarea><input id="link-input"><button id="btn-add-link"></button><div id="links-list"><button class="link-action" id="remove-link"><span class="icon-delete">×</span></button><button class="link-action" id="copy-link">Copy</button></div><div id="note-format-toolbar"></div><div id="autosave-status"></div><pre id="result">RUNNING</pre><script>'+js+'</script>');
  console.log(await run({chrome:'/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',url:pathToFileURL(file).href,profile:path.join(temp,'profile'),complete:'PASS note lock'}));
 } finally {fs.rmSync(temp,{recursive:true,force:true})}
 })().catch(e=>{console.error(e);process.exitCode=1});

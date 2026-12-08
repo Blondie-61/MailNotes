@@ -1,3 +1,5 @@
+import { nativeEditorMode, nativeEditorToken, nativeEditorInitialState, nativeEditorRequest } from "./nativeEditorBridge";
+import { NoteEditorClient } from "./noteEditorClient";
 import { NoteAutoLockClient } from "./noteAutoLock";
 import { NoteLockClient } from "./noteLock";
 ﻿/* global Office, document, window, navigator */
@@ -19,7 +21,8 @@ const noteHistory = new NoteHistoryClient({
   url: AgentUrl,
   context: () => loadedNoteIdentity && currentMailNotesId ? { mailNotesId: currentMailNotesId, revision: noteImageState?.revision ?? 0, key: loadedNoteIdentity.messageId + ":" + itemChangeSequence } : null,
   flush: () => requestAutosave(true),
-  locked: () => noteLock.locked,
+  locked: () => noteLock.locked || noteLock.externalEditing,
+  editorSession: () => nativeEditorToken,
   render: (target, source, imageUrl) => renderNoteMarkdownInto(target, source, { readOnly: true, imageUrl }),
   reload: async () => {
     invalidateNoteAutocompleteCache();
@@ -38,8 +41,8 @@ const noteLock = new NoteLockClient({
     ? { mailNotesId: currentMailNotesId, revision: noteImageState.revision, key: loadedNoteIdentity.messageId + ":" + itemChangeSequence } : null,
   flush: () => requestAutosave(true),
   paint: () => paintNoteLock(),
-  apply: (locked, revision) => { if (noteImageState) noteImageState.revision = revision;if (locked) noteAutoLock.open(); },
-  notice: message => setAutosaveStatus(message)
+  apply: (locked, revision) => { if (noteImageState) noteImageState.revision = revision;if (locked) noteAutoLock.open(); else noteAutoLock.unlocked(); },
+  notice: (message, clearAfterMs) => setAutosaveStatus(message, clearAfterMs)
 });
 const noteAutoLock = new NoteAutoLockClient({
   url: AgentUrl,
@@ -47,7 +50,20 @@ const noteAutoLock = new NoteAutoLockClient({
     ? { key: loadedNoteIdentity.messageId + ":" + itemChangeSequence, locked: noteLock.locked } : null,
   saveAndLock: () => saveAndAutoLock(), notice: message => setAutosaveStatus(message)
 });
+const noteEditor = new NoteEditorClient({
+  url: AgentUrl,
+  context: () => loadedNoteIdentity && !autosaveSuppressed ? { mailNotesId: currentMailNotesId, key: loadedNoteIdentity.messageId + ":" + itemChangeSequence } : null,
+  prepare: async () => {
+    if (!currentNoteExists) { autosaveRevision++;autosavePendingSnapshot = createNoteSaveSnapshot(autosaveRevision); }
+    return await requestAutosave(true);
+  },
+  openMailLink: url => openMailNotesLink(url),
+  beforeOpen: () => noteHistory.leave(), hasChanges: () => noteAutoLock.hasPendingEdit(), transferred: () => noteAutoLock.open(),
+  external: (active, opening) => { noteLock.externalEditing = active;noteLock.editorOpening = opening;noteLock.paint(); },
+  reload: () => loadNote(), notice: message => setAutosaveStatus(message)
+});
 let autoLockSaveRequested = false;
+let autosaveStatusClearTimer: number | undefined;
 let itemChangeSequence = 0;
 const NOTE_IMAGE_REFERENCE = /!\[((?:\\.|[^\]\\\r\n])*)\]\(mailnotes-image:([a-fA-F0-9]{8}(?:-[a-fA-F0-9]{4}){3}-[a-fA-F0-9]{12})\)/;
 const NOTE_IMAGE_LIMIT = 5 * 1024 * 1024;
@@ -303,6 +319,7 @@ async function runOutlook() {
   noteHistory.initialize();
   iconAppearance.initialize();
   noteLock.initialize();
+  if (!nativeEditorMode) noteEditor.initialize();
   installFocusClickRecovery(document, (phase, button) => {
     fileLog("focus click recovery", { phase, target: button.id || "button" }, true);
   });
@@ -324,6 +341,7 @@ async function runOutlook() {
   clearCurrentMailDisplay();
   showMailInformation();
   await loadNote(sequence);
+  if (nativeEditorMode) await initializeNativeEditorRuntime();
   await refreshRepairQueueNotice(false);
   await refreshPendingOpenNotice();
 }
@@ -523,6 +541,17 @@ function clearCurrentMailDisplay() {
   }
   noteLoadSequence = null;
   autosaveSuppressed = true;
+  // Ein Mailwechsel uebernimmt weder den Editormodus noch seine offenen Menues.
+  noteMarkdownEditing = false;
+  const editor = document.getElementById("note-content");if (editor) editor.hidden = true;
+  const preview = document.getElementById("note-markdown-view");if (preview) preview.hidden = false;
+  const toolbar = document.getElementById("note-format-toolbar");
+  if (toolbar) {
+    toolbar.hidden = true;
+    toolbar.querySelectorAll<HTMLElement>('[role="menu"]').forEach(menu => { menu.hidden = true; });
+    toolbar.querySelectorAll('[aria-expanded="true"]').forEach(toggle => toggle.setAttribute("aria-expanded", "false"));
+  }
+  closeNoteAutocomplete();
   currentNoteExists = false;
   noteLock.setLocked(false);
   currentNoteIsFavorite = false;
@@ -1706,6 +1735,12 @@ function setupNoteFormatToolbar(editor: HTMLElement): void {
   document.body.appendChild(toolbar);
   const headingToggle = document.getElementById("note-format-heading-toggle") as HTMLButtonElement | null;
   const headingMenu = document.getElementById("note-format-heading-menu") as HTMLElement | null;
+  const taskToggle = document.getElementById("note-format-task-toggle");
+  const taskMenu = document.getElementById("note-format-task-menu");
+  const closeTask = (): void => {
+    if (taskMenu) taskMenu.hidden = true;
+    taskToggle?.setAttribute("aria-expanded", "false");
+  };
   const listToggle = document.getElementById("note-format-list-toggle");
   const listMenu = document.getElementById("note-format-list-menu");
   const closeList = (): void => {
@@ -1726,7 +1761,7 @@ function setupNoteFormatToolbar(editor: HTMLElement): void {
     const viewportWidth = document.documentElement.clientWidth;
     const viewportHeight = document.documentElement.clientHeight;
     const toolbarRect = toolbar.getBoundingClientRect();
-    for (const [toggle, menu] of [[headingToggle, headingMenu], [listToggle, listMenu]]) {
+    for (const [toggle, menu] of [[headingToggle, headingMenu], [listToggle, listMenu], [taskToggle, taskMenu]]) {
       if (!toggle || !menu || menu.hidden) continue;
       const below = Math.max(0, viewportHeight - toolbarRect.bottom - 11);
       const above = Math.max(0, toolbarRect.top - 11);
@@ -1744,16 +1779,16 @@ function setupNoteFormatToolbar(editor: HTMLElement): void {
     const selection = window.getSelection();
     if (noteLock.readOnly || !noteMarkdownEditing || !selection || selection.isCollapsed || selection.rangeCount === 0 ||
         !editor.contains(selection.getRangeAt(0).commonAncestorContainer) ||
-        !selection.toString().trim()) {
+        selection.toString().length === 0) {
       toolbar.hidden = true;
-      closeHeading(); closeColor(); closeList();
+      closeHeading(); closeColor(); closeList(); closeTask();
       return;
     }
     const range = selection.getRangeAt(0);
     const imageButton = toolbar.querySelector<HTMLButtonElement>("[data-md-image]");
     if (imageButton) imageButton.disabled = noteLock.readOnly || !noteImageState || autosaveSuppressed;
     const rect = range.getBoundingClientRect();
-    if (!rect.width && !rect.height) { toolbar.hidden = true; closeHeading(); closeColor(); closeList(); return; }
+    if (!rect.width && !rect.height) { toolbar.hidden = true; closeHeading(); closeColor(); closeList(); closeTask(); return; }
     toolbar.hidden = false;
     // Viewport statt Editorgrenzen; niemals die Auswahl ueberlagern.
     const gap = 7;
@@ -1786,7 +1821,7 @@ function setupNoteFormatToolbar(editor: HTMLElement): void {
   headingToggle?.addEventListener("click", (event) => {
     event.stopPropagation();
     if (!headingMenu) return;
-    closeColor(); closeList();
+    closeColor(); closeList(); closeTask();
     headingMenu.hidden = !headingMenu.hidden;
     headingToggle.setAttribute("aria-expanded", String(!headingMenu.hidden));
     positionMenus();
@@ -1794,21 +1829,29 @@ function setupNoteFormatToolbar(editor: HTMLElement): void {
   colorToggle?.addEventListener("click", event => {
     event.stopPropagation();
     if (!colorMenu) return;
-    closeHeading(); closeList();
+    closeHeading(); closeList(); closeTask();
     colorMenu.hidden = !colorMenu.hidden;
     colorToggle.setAttribute("aria-expanded", String(!colorMenu.hidden));
   });
   listToggle?.addEventListener("click", event => {
     event.stopPropagation();
     if (!listMenu) return;
-    closeHeading(); closeColor();
+    closeHeading(); closeColor(); closeTask();
     listMenu.hidden = !listMenu.hidden;
     listToggle.setAttribute("aria-expanded", String(!listMenu.hidden));
     positionMenus();
   });
+  taskToggle?.addEventListener("click", event => {
+    event.stopPropagation();
+    if (!taskMenu) return;
+    closeHeading(); closeColor(); closeList();
+    taskMenu.hidden = !taskMenu.hidden;
+    taskToggle.setAttribute("aria-expanded", String(!taskMenu.hidden));
+    positionMenus();
+  });
   toolbar.addEventListener("click", (event) => {
     const button = (event.target as Element).closest("button") as HTMLButtonElement | null;
-    if (!button || button === headingToggle || button === colorToggle || button === listToggle) return;
+    if (!button || button === headingToggle || button === colorToggle || button === listToggle || button === taskToggle) return;
     const marker = button.dataset.mdFormat as NoteMarkdownMarker | undefined;
     if (button.disabled) return;
     if (button.dataset.mdTask) applyNoteTaskList(button.dataset.mdTask === "done");
@@ -1820,15 +1863,15 @@ function setupNoteFormatToolbar(editor: HTMLElement): void {
     else if (button.dataset.mdLink) openNoteMarkdownLinkDialog(editor);
     else if (button.dataset.mdCode) applyNoteMarkdownInlineCode();
     else if (button.dataset.mdBlock) applyNoteMarkdownBlock(button.dataset.mdBlock);
-    closeHeading(); closeColor(); closeList();
+    closeHeading(); closeColor(); closeList(); closeTask();
     update();
   });
   document.addEventListener("pointerdown", (event) => {
-    if (!toolbar.contains(event.target as Node)) { closeHeading(); closeColor(); closeList(); }
+    if (!toolbar.contains(event.target as Node)) { closeHeading(); closeColor(); closeList(); closeTask(); }
   });
   toolbar.addEventListener("keydown", event => {
     if (event.key === "Escape") {
-      event.preventDefault(); closeHeading(); closeColor(); closeList(); editor.focus();
+      event.preventDefault(); closeHeading(); closeColor(); closeList(); closeTask(); editor.focus();
     }
   });
 }
@@ -1995,9 +2038,34 @@ function applyNoteMarkdownList(kind: "ul" | "ol"): void {
   applyNoteListStyle(kind);
 }
 
+function applyNoteMarkdownRule(): void {
+  const editor = document.getElementById("note-content");
+  if (!editor || noteLock.readOnly || !noteMarkdownEditing || autosaveSuppressed) return;
+  const chosen = getNoteEditorSelection(editor);
+  if (!chosen || chosen.start === chosen.end) return;
+  const source = getEditorText("note-content");
+  const lineStart = chosen.start === 0 ? 0 : source.lastIndexOf("\n", chosen.start - 1) + 1;
+  const last = source[chosen.end - 1] === "\n" ? chosen.end - 1 : chosen.end;
+  const next = source.indexOf("\n", last), lineEnd = next < 0 ? source.length : next;
+  // Leere Zeilen werden zur Trennlinie; vorhandener Text bleibt vollstaendig
+  // erhalten und bekommt die Linie darunter. DOM-Knotengrenzen sind egal.
+  const from = source.slice(lineStart, lineEnd).trim() ? lineEnd : lineStart;
+  const before = source.slice(0, from), after = source.slice(lineEnd);
+  const left = !before || before.endsWith("\n\n") ? "" : before.endsWith("\n") ? "\n" : "\n\n";
+  const right = after.startsWith("\n\n") ? "" : after.startsWith("\n") ? "\n" : "\n\n";
+  const updated = before + left + "---" + right + after;
+  renderNotePersonHighlights(editor, undefined, updated);
+  const endOfRule = before.length + left.length + 3;
+  let caret = endOfRule;
+  while (caret < Math.min(updated.length, endOfRule + 2) && updated[caret] === "\n") caret++;
+  setNoteToolSelection(editor, caret);
+  scheduleAutosave();
+}
+
 function applyNoteMarkdownBlock(kind: string): void {
   if (noteLock.readOnly) return;
   if (kind === "ul" || kind === "ol") { applyNoteMarkdownList(kind); return; }
+  if (kind === "rule") { applyNoteMarkdownRule(); return; }
   const editor = document.getElementById("note-content") as HTMLElement | null;
   const selection = window.getSelection();
   if (!editor || !selection || selection.isCollapsed || !selection.rangeCount) return;
@@ -2032,8 +2100,6 @@ function applyNoteMarkdownBlock(kind: string): void {
   } else if (kind === "codeblock") {
     // /code ist die bereits unterstuetzte MailNotes-Codeblock-Syntax.
     replacement = `/code\n${line}\n/code`;
-  } else if (kind === "rule") {
-    replacement = `${line}\n---`;
   } else return;
   if (replacement === line) return;
   const edit = document.createRange();
@@ -2666,6 +2732,7 @@ async function deleteCurrentNote(): Promise<void> {
     }
 
     unsavedImageDrafts.delete(identity.messageId);
+    if (nativeEditorMode) { await nativeEditorRequest("/editor/close", {});return; }
     invalidateNoteAutocompleteCache();
 
     // Den Zustand nach dem DELETE aus der Datenbank neu einlesen, statt
@@ -4908,6 +4975,7 @@ async function supportsNoteImages(): Promise<boolean> {
     iconAppearance.setSupported(info.capabilities?.iconAppearance === true);
     noteLock.setSupported(info.capabilities?.noteLock === true);
     noteAutoLock.setSupported(info.capabilities?.noteAutoLock === true);
+    if (!nativeEditorMode) noteEditor.setSupported(info.capabilities?.nativeEditor === true);
     return info.capabilities?.noteImages === true;
   } catch {
     return false;
@@ -5175,6 +5243,7 @@ async function loadNote(
     autosaveCompletedRevision = autosaveRevision;
     autosaveSuppressed = false;
     noteLock.paint();
+    if (!nativeEditorMode) noteEditor.observe(currentMailNotesId, note.isExternallyEdited === true);
     updateNoteWorkflowUI();
     setAutosaveStatus("");
 
@@ -5242,6 +5311,7 @@ async function loadNote(
 
 type NoteSaveSnapshot = CurrentMailIdentity & {
   lockAfterSave?: boolean;
+  editorSession?: string;
   historySessionId: string;
   mailNotesId: string;
   content: string;
@@ -5266,7 +5336,7 @@ function cancelPendingAutosave(): void {
 }
 
 function scheduleAutosave(): void {
-  if (noteLock.locked) return;
+  if (noteLock.readOnly) return;
   if (autosaveSuppressed) {
     return;
   }
@@ -5293,7 +5363,7 @@ function scheduleAutosave(): void {
 }
 
 async function requestAutosave(immediate: boolean): Promise<boolean> {
-  if (noteLock.locked) return autosaveRevision <= autosaveCompletedRevision;
+  if (noteLock.locked || noteLock.externalEditing) return autosaveRevision <= autosaveCompletedRevision;
   if (autosaveSuppressed) {
     return false;
   }
@@ -5380,7 +5450,7 @@ async function drainAutosave(): Promise<boolean> {
           updateNoteMetaAfterSave(result);
           currentNoteExists = true;
           if (typeof result.isLocked === "boolean") noteLock.setLocked(result.isLocked);
-          noteLock.paint();
+          else noteLock.paint();
           invalidateNoteAutocompleteCache();
           updateFavoriteButton();
           void refreshCurrentNoteTags();
@@ -5429,7 +5499,8 @@ function createNoteSaveSnapshot(revision: number): NoteSaveSnapshot | null {
     imageState: noteImageState,
     reminderUtc: currentReminderUTC,
     completedUtc: currentCompletedUTC,
-    ...(autoLockSaveRequested ? { lockAfterSave: true } : {})
+    ...(autoLockSaveRequested ? { lockAfterSave: true } : {}),
+    ...(nativeEditorToken ? { editorSession: nativeEditorToken } : {})
   };
 }
 
@@ -5449,8 +5520,18 @@ function updateNoteMetaAfterSave(result: any): void {
   noteHistory.setSavedAt(result.modifiedAt || now);
 }
 
-function setAutosaveStatus(text: string): void {
+function setAutosaveStatus(text: string, clearAfterMs = 0): void {
+  if (autosaveStatusClearTimer !== undefined) {
+    window.clearTimeout(autosaveStatusClearTimer);
+    autosaveStatusClearTimer = undefined;
+  }
   setText("autosave-status", text);
+  if (text && clearAfterMs > 0) {
+    autosaveStatusClearTimer = window.setTimeout(() => {
+      autosaveStatusClearTimer = undefined;
+      setText("autosave-status", "");
+    }, clearAfterMs);
+  }
 }
 
 const NOTE_CONFLICT_STATUS = "Speicherkonflikt. Der lokale Entwurf bleibt erhalten.";
@@ -5501,6 +5582,7 @@ async function saveNoteSnapshot(snapshot: NoteSaveSnapshot): Promise<any> {
 
   body.append("messageId", snapshot.messageId);
   body.append("historySessionId", snapshot.historySessionId);
+  if (snapshot.editorSession) body.append("editorSession", snapshot.editorSession);
   body.append("conversationId", snapshot.conversationId);
   body.append("itemId", snapshot.itemId);
   body.append("subject", snapshot.subject);
@@ -6530,6 +6612,11 @@ async function openMailNotesLink(
   url: string
 ) {
   try {
+    if (nativeEditorMode) {
+      await nativeEditorRequest("/editor/mail-link", { url });
+      setText("native-editor-feedback", "Mail-Link wird an Outlook übergeben …");
+      return;
+    }
     setText(
       "mail-link-status",
       "Mail wird geöffnet …"
@@ -7428,7 +7515,7 @@ function setText(
   element.textContent =
     value
       ? value.toString()
-      : "–";
+      : id === "mail-link-status" || id === "autosave-status" ? "" : "–";
 }
 
 type RepairQueueItem = {
@@ -7955,7 +8042,7 @@ function hideElement(id: string): void {
 function paintNoteLock(): void {
   const readOnly = noteLock.readOnly;
   const editor = document.getElementById("note-content");
-  if (editor) editor.contentEditable = String(!readOnly);
+  if (editor && editor.contentEditable !== String(!readOnly)) editor.contentEditable = String(!readOnly);
   const links = document.getElementById("note-links") as HTMLTextAreaElement | null;
   if (links) links.readOnly = readOnly;
   for (const id of ["link-input", "btn-add-link"]) {
@@ -7977,7 +8064,7 @@ function paintNoteLock(): void {
 
 async function saveAndAutoLock(): Promise<boolean> {
   if (noteLock.locked) return true;
-  if (noteLock.busy || autosaveSuppressed || !loadedNoteIdentity || !noteImageState) return false;
+  if (noteLock.busy || noteLock.externalEditing || noteLock.editorOpening || autosaveSuppressed || !loadedNoteIdentity || !noteImageState) return false;
   noteLock.busy = true;autoLockSaveRequested = true;noteLock.paint();
   try {
     // Even when the last keystroke was already autosaved, a final checked save
@@ -7992,4 +8079,54 @@ function isNoteEditActionTarget(target: EventTarget | null): boolean {
   if (!(target instanceof Element)) return false;
   if (target.closest("dialog, [role=dialog], [role=menu], .confirm-overlay, #link-add-menu")) return true;
   return Boolean(document.getElementById("note-card")?.contains(target) && target.closest("button, a, input, textarea, select"));
+}
+
+let nativeEditorClosing = false;
+async function finishNativeEditor(discard = false): Promise<boolean> {
+  if (nativeEditorClosing) return false;
+  nativeEditorClosing = true;
+  const feedback = document.getElementById("native-editor-feedback");
+  const discardButton = document.getElementById("native-editor-discard");
+  try {
+    if (!discard) {
+      if (!await noteAutoLock.finish() || !await requestAutosave(true)) throw new Error("Die Notiz konnte noch nicht gespeichert werden. Bitte den Fehler beheben oder den lokalen Text sichern.");
+      await noteHistory.leave();
+    }
+    await nativeEditorRequest("/editor/close", {});
+    return true;
+  } catch (error) {
+    if (feedback) feedback.textContent = error instanceof Error ? error.message : String(error);
+    if (discardButton) discardButton.hidden = false;
+    return false;
+  } finally { nativeEditorClosing = false; }
+}
+async function initializeNativeEditorRuntime(): Promise<void> {
+  const footer = document.getElementById("native-editor-footer");if (footer) footer.hidden = false;
+  const button = document.getElementById("btn-note-editor") as HTMLButtonElement | null;
+  if (button) {
+    button.hidden = false;button.disabled = false;button.title = "Großen Editor schließen";button.setAttribute("aria-label", button.title);
+    button.innerHTML = '<svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 8h5V3M21 8h-5V3M16 21v-5h5M8 21v-5H3"/></svg>';
+    button.onclick = () => { void finishNativeEditor(); };
+  }
+  if (nativeEditorInitialState?.editedBeforeOpen) noteAutoLock.changed();
+  document.getElementById("native-editor-discard")?.addEventListener("click", async () => {
+    if (await confirmNoteDeletion("Ungespeicherte Änderungen verwerfen?", "Die Änderungen im großen Editor werden verworfen. Der zuletzt gespeicherte Stand bleibt erhalten.")) await finishNativeEditor(true);
+  });
+  document.addEventListener("keydown", event => {
+    if (event.key === "Escape" && !event.defaultPrevented && !document.querySelector("dialog[open], .confirm-overlay:not([hidden])") && !noteMarkdownLinkDialogOpen && !noteMarkdownImageDialogOpen) { event.preventDefault();void finishNativeEditor(); }
+  });
+  let filesRevision = nativeEditorInitialState?.filesRevision ?? 0, closeRevision = 0, polling = false;
+  window.setInterval(async () => {
+    if (polling) return;polling = true;
+    try {
+      const state = await nativeEditorRequest("/editor/session");
+      if (state.filesRevision !== filesRevision) { filesRevision = state.filesRevision;await renderFileLinks(itemChangeSequence); }
+      if (state.feedback && document.getElementById("native-editor-discard")?.hidden !== false) setText("native-editor-feedback", state.feedback);
+      if (state.closeRequested && state.closeRevision > closeRevision) { closeRevision = state.closeRevision;await finishNativeEditor(); }
+    } catch (error) {
+      setText("native-editor-feedback", error instanceof Error ? error.message : String(error));
+      const discard = document.getElementById("native-editor-discard");if (discard) discard.hidden = false;
+    } finally { polling = false; }
+  }, 600);
+  await nativeEditorRequest("/editor/ready", {});
 }

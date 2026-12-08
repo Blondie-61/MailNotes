@@ -1,6 +1,6 @@
 {
   "name": "office-addin-taskpane",
-  "version": "1.4.1",
+  "version": "1.4.2",
   "repository": {
     "type": "git",
     "url": "https://github.com/OfficeDev/Office-Addin-TaskPane.git"
@@ -36,7 +36,8 @@
     "test:versions": "node scripts/test-note-history.cjs",
     "test:appearance": "node scripts/test-icon-appearance.cjs",
     "test:note-lock": "node scripts/test-note-lock.cjs",
-    "test:auto-lock": "node scripts/test-note-auto-lock.cjs"
+    "test:auto-lock": "node scripts/test-note-auto-lock.cjs",
+    "test:native-editor": "node scripts/test-note-editor-client.cjs && node scripts/test-native-editor.cjs"
   },
   "dependencies": {
     "core-js": "^3.36.0",

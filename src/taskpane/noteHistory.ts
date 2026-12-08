@@ -59,9 +59,9 @@ export class NoteHistoryClient {
     if (serial === this.editSerial) this.draft = data.pending === true;
     this.paintLabel();
   }
-  constructor(private options: { url: string; context: () => HistoryContext | null; flush: () => Promise<boolean>; reload: () => Promise<void>; locked?: () => boolean; render?: (target: HTMLElement, source: string, imageUrl: (imageId: string) => string | null) => void; notice?: (message: string) => void }) {}
+  constructor(private options: { url: string; context: () => HistoryContext | null; flush: () => Promise<boolean>; reload: () => Promise<void>; locked?: () => boolean; editorSession?: () => string; render?: (target: HTMLElement, source: string, imageUrl: (imageId: string) => string | null) => void; notice?: (message: string) => void }) {}
   private async request(path: string, values?: Record<string, string>, keepalive = false): Promise<any> {
-    const response = await fetch(this.options.url + path, values ? { method: "POST", body: new URLSearchParams(values), keepalive } : {});
+    const response = await fetch(this.options.url + path, values ? { method: "POST", body: new URLSearchParams({ ...values, ...(this.options.editorSession?.() ? { editorSession: this.options.editorSession() } : {}) }), keepalive } : {});
     if (!response.ok) {
       const error = new Error(response.status === 409 ? "Die Notiz wurde inzwischen geändert. Bitte neu öffnen und erneut versuchen." : "Versionsverlauf nicht verfügbar (HTTP " + response.status + ").");
       const detail = await response.json().catch(() => ({}));

@@ -3,12 +3,14 @@ const LOCK_NOTICE_KEY = "mailnotes-edit-lock-notice-v1";
 export class NoteLockClient {
   locked = false;
   busy = false;
+  externalEditing = false;
+  editorOpening = false;
   private supported = false;
-  get readOnly() { return this.locked || this.busy; }
+  get readOnly() { return this.locked || this.busy || this.externalEditing || this.editorOpening; }
   constructor(private options: {
     url: string; context: () => NoteLockContext | null;
     flush: () => Promise<boolean>; paint: () => void;
-    apply: (locked: boolean, revision: number) => void; notice: (message: string) => void;
+    apply: (locked: boolean, revision: number) => void; notice: (message: string, clearAfterMs?: number) => void;
   }) {}
   initialize() {
     document.getElementById("btn-note-lock")?.addEventListener("click", () => { void this.toggle(); });
@@ -19,7 +21,7 @@ export class NoteLockClient {
   paint() {
     const button = document.getElementById("btn-note-lock") as HTMLButtonElement | null;
     if (button) {
-      button.hidden = !this.supported;button.disabled = this.busy || !this.options.context();
+      button.hidden = !this.supported;button.disabled = this.busy || this.externalEditing || this.editorOpening || !this.options.context();
       button.title = this.locked ? "Notiz entsperren" : "Notiz sperren";
       button.setAttribute("aria-label", button.title);button.setAttribute("aria-pressed", String(this.locked));
       button.classList.toggle("active", this.locked);
@@ -63,7 +65,7 @@ export class NoteLockClient {
       if (next) { try { localStorage.setItem(LOCK_NOTICE_KEY, "1"); } catch {} }
       if (this.options.context()?.key !== context.key) return;
       this.locked = result.locked;this.options.apply(result.locked, result.revision);
-      this.options.notice(result.locked ? "Notiz gesperrt" : "Notiz entsperrt");
+      this.options.notice(result.locked ? "Notiz gesperrt" : "Notiz entsperrt", 2000);
     } catch (error) { if (this.options.context()?.key === original.key) this.options.notice(error instanceof Error ? error.message : String(error)); }
     finally { this.busy = false;this.paint(); }
   }

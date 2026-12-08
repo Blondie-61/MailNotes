@@ -73,7 +73,7 @@
         <div id="icon-style-status" class="info-category-status" role="status"></div>
       </div>
       <div id="auto-lock-settings" class="info-category-settings" hidden>
-        <label class="info-category-enabled"><input id="auto-lock-enabled" type="checkbox" /><span>Nach Bearbeitung automatisch sperren</span></label>
+        <label class="info-category-enabled"><input id="auto-lock-enabled" type="checkbox" /><span>Nach Bearbeitung oder Entsperren automatisch sperren</span></label>
         <p class="versioning-hint">Sperrt geänderte Notizen beim Verlassen nach erfolgreicher Speicherung. Die Inhalte werden nicht verschlüsselt.</p>
         <div id="auto-lock-status" class="info-category-status" role="status"></div>
       </div>
@@ -204,6 +204,7 @@
                             <path d="M4.5 6.5h15M9 6.5V4h6v2.5M6.5 6.5l.8 13h9.4l.8-13M10 10v6M14 10v6" />
                         </svg>
                     </button>
+                    <button id="btn-note-editor" class="note-workflow-button" type="button" title="Im großen Editor öffnen" aria-label="Im großen Editor öffnen" hidden><svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 3H3v5M16 3h5v5M21 16v5h-5M8 21H3v-5"/></svg></button>
                     <button id="btn-note-history" class="note-workflow-button" type="button" title="Versionsverlauf" aria-label="Versionsverlauf" hidden><svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 11a9 9 0 1 1 2.5 7"/><path d="M3 4v7h7M12 7v5l3 2"/></svg></button>
                     <button id="btn-note-lock" class="note-workflow-button" type="button" title="Notiz sperren" aria-label="Notiz sperren" aria-pressed="false" hidden></button>
                     <button id="btn-note-reminder" class="note-workflow-button" type="button" title="Wiedervorlage setzen" aria-label="Wiedervorlage setzen" hidden>↺</button>
@@ -212,6 +213,7 @@
                 </div>
             </div>
 
+            <div id="note-external-editor-status" class="note-editor-notice" hidden>Im großen Editor geöffnet</div>
             <div id="note-version-label" class="note-version-label" hidden></div>
             <div id="note-workflow-status" class="note-workflow-status" hidden>
                 <button id="note-reminder-entry" type="button" hidden></button>
@@ -251,8 +253,13 @@
                             <button type="button" data-md-block="h3" role="menuitem" title="Überschrift 3">H3</button>
                         </div>
                     </div>
-                    <button type="button" data-md-task="open" title="Aufgabe offen" aria-label="Aufgabe offen">□</button>
-                    <button type="button" data-md-task="done" title="Aufgabe erledigt" aria-label="Aufgabe erledigt">☑</button>
+                    <div class="note-format-heading-wrap">
+                        <button type="button" id="note-format-task-toggle" title="Aufgaben" aria-label="Aufgaben" aria-haspopup="true" aria-expanded="false">☑ ▾</button>
+                        <div id="note-format-task-menu" class="note-format-heading-menu" role="menu" hidden>
+                            <button type="button" data-md-task="open" role="menuitem">□ Aufgabe offen</button>
+                            <button type="button" data-md-task="done" role="menuitem">☑ Aufgabe erledigt</button>
+                        </div>
+                    </div>
                     <button type="button" data-md-escape="1" title="Markdown-Zeichen als Text anzeigen – erneut klicken zum Aufheben" aria-label="Markdown-Zeichen maskieren">\*</button>
                     <button type="button" data-md-image="1" title="Bild einfügen – Datei oder Zwischenablage" aria-label="Bild einfügen"><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="8" cy="9" r="1.3"/><path d="m4 18 5-5 3 3 4-6 5 7"/></svg></button>
                     <div class="note-format-heading-wrap">
@@ -353,8 +360,7 @@
 
                 <span
                     id="mail-link-status"
-                    class="mail-link-status">
-                </span>
+                    class="mail-link-status" aria-live="polite"></span>
 
             </div>
 
@@ -417,6 +423,7 @@
 
     </div>
 
+    <div id="native-editor-footer" hidden><span id="native-editor-feedback" role="status">Dateien können direkt in dieses Fenster gezogen werden.</span><button id="native-editor-discard" type="button" hidden>Ohne Speichern schließen</button></div>
     <div id="note-delete-confirm" class="confirm-overlay" hidden role="presentation">
         <div class="confirm-dialog" role="dialog" aria-modal="true" aria-labelledby="note-delete-confirm-title" aria-describedby="note-delete-confirm-text">
             <div id="note-delete-confirm-title" class="confirm-title">Notiz wirklich löschen?</div>

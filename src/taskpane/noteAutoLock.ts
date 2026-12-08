@@ -23,6 +23,8 @@ export class NoteAutoLockClient {
     this.paint();if (value) void this.refresh();
   }
   open() { this.dirtyKey = ""; }
+  unlocked() { this.changed(); }
+  hasPendingEdit() { return Boolean(this.dirtyKey && this.dirtyKey === this.options.context()?.key); }
   changed() {
     const context = this.options.context();
     if (this.supported && context && !context.locked) this.dirtyKey = context.key;

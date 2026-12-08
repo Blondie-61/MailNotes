@@ -111,6 +111,18 @@ module.exports = async (env, options) => {
         chunks: ["polyfill", "taskpane"],
       }),
 
+      new HtmlWebpackPlugin({
+        filename: "editor.html", template: "./src/taskpane/taskpane.html", chunks: ["polyfill", "taskpane"]
+      }),
+      { apply(compiler) {
+        compiler.hooks.compilation.tap("MailNotesNativeEditor", compilation => {
+          HtmlWebpackPlugin.getHooks(compilation).beforeEmit.tap("MailNotesNativeEditor", data => {
+            if (data.outputName === "editor.html") data.html = data.html.replace(/<script\b(?=[^>]*appsforoffice\.microsoft\.com)[^>]*>\s*<\/script>/g, "");
+            return data;
+          });
+        });
+      } },
+
       new CopyWebpackPlugin({
         patterns: [
           { from: "assets/*", to: "assets/[name][ext][query]" },

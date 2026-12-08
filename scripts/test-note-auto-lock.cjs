@@ -5,6 +5,7 @@ const root='/Users/gerd/MailNotes';
  const outlook=fs.readFileSync(root+'/src/taskpane/outlook.ts','utf8'),ast=ts.createSourceFile('outlook.ts',outlook,ts.ScriptTarget.Latest,true);
  const functions=ast.statements.filter(n=>ts.isFunctionDeclaration(n)&&['saveAndAutoLock','createNoteSaveSnapshot','isNoteEditActionTarget'].includes(n.name?.text)).map(n=>n.getText(ast)).join('\n');
  const tests=`
+ const nativeEditorToken='';
  const assert=(v,m)=>{if(!v)throw Error(m)};const wait=()=>new Promise(r=>setTimeout(r,25));
  let enabled=false,saveOK=true,settingFail=false,held=false,release,holdSetting=false,releaseSetting,calls=[],saves=[],notices=[];
  let autoLockSaveRequested=false,autosaveRevision=0,autosavePendingSnapshot=null,autosaveSuppressed=false;
@@ -37,7 +38,7 @@ const root='/Users/gerd/MailNotes';
  auto.changed();held=true;const first=auto.finish(),second=auto.finish();assert(first===second&&first===reentrantFinish,'blur/mail change and synchronous focus loss share one finish');await wait();
  assert(saves.length===1&&saves[0].busy&&saves[0].flag&&saves[0].snapshot.lockAfterSave===true&&saves[0].snapshot.content==='Changed text','final snapshot locks atomically with content and freezes editing');
  release();assert(await first,'final save confirmed');assert(noteLock.locked&&!noteLock.busy&&!autoLockSaveRequested,'successful save locks and releases busy flag');
- noteLock.locked=false;await auto.finish();assert(saves.length===1,'manual unlock without edits stays open');
+ noteLock.locked=false;auto.unlocked();await auto.finish();assert(saves.length===2&&noteLock.locked,'explicit unlock relocks on leaving without text change');noteLock.locked=false;
  auto.open();auto.changed();saveOK=false;assert(!await auto.finish(),'failed save does not claim lock');assert(!noteLock.locked&&!noteLock.busy&&!autoLockSaveRequested,'failed save leaves editable');
  saveOK=true;await auto.finish();assert(noteLock.locked,'dirty failed save is retried on next finish');
  noteLock.locked=false;auto.open();auto.changed();contextKey='B:2';auto.open();await auto.finish();assert(!noteLock.locked,'mail switch does not inherit dirty intent');

@@ -1,1 +1,2 @@
+import "./nativeEditorBridge";
 import "./outlook";

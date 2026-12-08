@@ -578,6 +578,9 @@ h1 {
     color: #6e6e73;
 }
 
+/* Leere Rueckmeldungen brauchen weder Platz noch einen Platzhalter. */
+.mail-link-status:empty, .autosave-status:empty { display: none; }
+
 /* Autosave */
 
 .autosave-status {
@@ -1404,11 +1407,15 @@ button:disabled {
     box-shadow: 0 0 0 3px rgba(0, 122, 255, 0.16);
 }
 
+#cross-mailbox-open-confirm .confirm-actions { flex-wrap: wrap; }
 #cross-mailbox-open-confirm .confirm-button {
-    min-width: 0;
+    flex: 1 1 125px;
+    min-width: min(100%, 100px);
     padding: 5px 9px;
     font-size: 13px;
 }
+
+#btn-cross-mailbox-cancel { white-space: nowrap; }
 
 /* Keep pending-open actions together below the message. */
 .pending-open-notice > div {
@@ -1715,7 +1722,7 @@ button:disabled {
 /* Smaller note text uses fixed relative sizes, including nested markup. */
 .note-markdown-view [data-note-size="small"] { font-size: 12px; }
 .note-markdown-view [data-note-size="tiny"] { font-size: 10px; }
-#note-format-heading-menu, #note-format-list-menu { min-width: min(150px, calc(100vw - 12px)); }
+#note-format-heading-menu, #note-format-list-menu, #note-format-task-menu { min-width: min(150px, calc(100vw - 12px)); }
 
 /* Let lines containing only small text shrink; mixed lines retain room for
    their normal-size runs. Blank paragraphs and headings remain unchanged. */
@@ -1753,3 +1760,15 @@ button:disabled {
 #btn-note-reminder.scheduled { color: #287a46; }
 #btn-note-reminder.overdue { color: #994747; }
 #btn-note-completed.active { color: #5f6065; }
+
+.note-editor-notice { font-size: 11px; color: #6e6e73; margin: -5px 0 10px; }
+.note-editor-notice[hidden] { display: none; }
+.native-note-editor .app-header, .native-note-editor #app > section:not(#note-card), .native-note-editor #note-external-editor-status { display: none; }
+.native-note-editor #app { max-width: 1100px; margin: 0 auto; padding: 14px 18px 48px; }
+.native-note-editor #note-card { margin: 0; padding: 18px; }
+.native-note-editor #note-content, .native-note-editor #note-markdown-view { min-height: max(260px, 52vh); }
+.native-note-editor #native-editor-footer { position: fixed; bottom: 0; left: 0; right: 0; display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 9px 18px; font-size: 11px; color: #6e6e73; background: #f5f5f7; border-top: 1px solid #e6e6eb; }
+.native-note-editor #native-editor-footer button { font: inherit; border: 0; border-radius: 5px; padding: 5px 8px; cursor: pointer; }
+#native-editor-footer[hidden] { display: none; }
+#btn-note-editor > svg { transform: translateY(2px); }
+@media (max-width: 380px) { .note-title-row { gap: 4px; } .note-title-actions .note-workflow-button, .note-title-actions .note-delete-button { width: 23px; } }
