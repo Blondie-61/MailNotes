@@ -15,6 +15,7 @@ export function installFocusClickRecovery(
     x: number;
     y: number;
     released: boolean;
+    ctrlKey: boolean; altKey: boolean; shiftKey: boolean; metaKey: boolean;
     timer?: number;
   };
   let pending: Pending | null = null;
@@ -35,7 +36,7 @@ export function installFocusClickRecovery(
     if (event.button !== 0 || event.pointerType !== "mouse" || event.defaultPrevented || root.hasFocus()) return;
     const button = buttonFor(event);
     if (!button || !enabled(button)) return;
-    pending = { button, pointerId: event.pointerId, x: event.clientX, y: event.clientY, released: false };
+    pending = { button, pointerId: event.pointerId, x: event.clientX, y: event.clientY, released: false, ctrlKey: event.ctrlKey, altKey: event.altKey, shiftKey: event.shiftKey, metaKey: event.metaKey };
     diagnostic("unfocused pointerdown", button);
   }, true);
 
@@ -61,7 +62,8 @@ export function installFocusClickRecovery(
       recovered = { button: press.button, at: view.performance.now() };
       diagnostic("recovered click", press.button);
       press.button.focus({ preventScroll: true });
-      press.button.click();
+      press.button.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, view,
+        ctrlKey: press.ctrlKey, altKey: press.altKey, shiftKey: press.shiftKey, metaKey: press.metaKey }));
     }, 0);
   };
   root.addEventListener("pointerup", event => release(event, event.pointerId), true);

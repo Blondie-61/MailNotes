@@ -14,5 +14,13 @@ context={key:'B',mailNotesId:'B'};client.refresh();assert(!external);assert(stat
 await client.toggle();assert(requests.some(r=>r[0].endsWith('/editor/close-request')));serverState='closed';await client.poll();assert(!external);assert.equal(reloaded,1);
 let release;client.options.prepare=()=>new Promise(r=>release=r);const pending=client.toggle();context={key:'B',mailNotesId:'B'};release(true);await pending;assert(!external);assert(!opening);assert.equal(requests.filter(r=>r[0].endsWith('/editor/open')).length,1);
 client.token='obsolete';client.mailId=context.mailNotesId;client.paint();sandbox.fetch=async()=>({ok:false,status:409,json:async()=>({error:'editor_session_invalid',message:'Sitzung ungueltig'})});client.options.notice=()=>{};await client.poll();assert(!external);assert.equal(reloaded,2);
+requests=[];context={key:'A',mailNotesId:'A'};let notices=[];client.options.notice=m=>notices.push(m);client.options.prepare=async()=>true;
+sandbox.fetch=async(url,init)=>{requests.push([url,init]);return {ok:true,json:async()=>({ok:true,id:'copy-A'})}};
+client.setStickySupported(true);const oldLeft=left,oldTransfer=transferred;
+await client.toggle(true);assert.equal(requests.length,1);assert(requests[0][0].endsWith('/sticky/create-direct'));assert.equal(requests[0][1].headers['X-MailNotes-Sticky'],'1');assert.equal(new URLSearchParams(requests[0][1].body).get('color'),'white');assert.equal(left,oldLeft);assert.equal(transferred,oldTransfer);assert(!external);assert(!opening);assert(notices.at(-1).includes('Haftnotiz'));
+client.observe('A',true);requests=[];await client.toggle(true);assert.equal(requests.length,0,'never copy stale source while large editor owns note');assert(notices.at(-1).includes('zuerst schließen'));client.observe('A',false);
+let cancelledMenu=false;await button.listeners.contextmenu({ctrlKey:true,preventDefault:()=>cancelledMenu=true});await new Promise(r=>setTimeout(r,0));assert(cancelledMenu);assert(requests.some(r=>r[0].endsWith('/sticky/create-direct')));
+requests=[];client.options.prepare=async()=>false;await client.toggle(true);assert.equal(requests.length,0,'failed save prevents direct copy');
+client.options.prepare=()=>new Promise(r=>release=r);context={key:'A',mailNotesId:'A'};const copying=client.toggle(true);context={key:'B',mailNotesId:'B'};release(true);await copying;assert.equal(requests.length,0,'mail switch cannot copy a different note');
 console.log('PASS source editor handoff: flush/history, dirty transfer, current-note readonly, other-note editing, close/reload and mail-switch race');
 })().catch(e=>{console.error(e);process.exitCode=1});

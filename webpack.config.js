@@ -65,6 +65,7 @@ module.exports = async (env, options) => {
       polyfill: ["core-js/stable", "regenerator-runtime/runtime"],
       taskpane: ["./src/taskpane/taskpane.ts", "./src/taskpane/taskpane.html"],
       commands: "./src/commands/commands.ts",
+      "sticky-manager": "./src/taskpane/sticky-manager.ts",
     },
 
     output: {
@@ -111,6 +112,7 @@ module.exports = async (env, options) => {
         chunks: ["polyfill", "taskpane"],
       }),
 
+      new HtmlWebpackPlugin({ filename: "sticky-manager.html", template: "./src/taskpane/sticky-manager.html", chunks: ["polyfill", "sticky-manager"] }),
       new HtmlWebpackPlugin({
         filename: "editor.html", template: "./src/taskpane/taskpane.html", chunks: ["polyfill", "taskpane"]
       }),

@@ -1,8 +1,10 @@
+export const nativeStickyId = new URLSearchParams(window.location.search).get("sticky") || "";
 export const nativeEditorToken = new URLSearchParams(window.location.search).get("nativeEditor") || "";
 export const nativeEditorMode = window.location.pathname.endsWith("/editor.html");
 export let nativeEditorInitialState: any = null;
 export async function nativeEditorRequest(path: string, values?: Record<string, string>): Promise<any> {
-  const parameters = new URLSearchParams({ ...(nativeEditorToken ? { token: nativeEditorToken } : {}), ...values });
+  if (nativeStickyId) path = path.replace(/^\/editor\//, "/sticky/");
+  const parameters = new URLSearchParams({ ...(nativeStickyId ? { id: nativeStickyId } : {}), ...(nativeEditorToken ? { token: nativeEditorToken } : {}), ...values });
   const controller = new AbortController(), timer = window.setTimeout(() => controller.abort(), 10000);
   try {
     const response = await fetch(path + (values ? "" : "?" + parameters), {
@@ -16,6 +18,22 @@ export async function nativeEditorRequest(path: string, values?: Record<string, 
 }
 if (nativeEditorMode) {
   document.documentElement.classList.add("native-note-editor");
+  const selectNoteText = () => {
+    const active = document.activeElement;
+    if (active instanceof HTMLInputElement || active instanceof HTMLTextAreaElement) { active.select();return true; }
+    if (active instanceof Element && active.closest("dialog, [role=dialog], [role=menu]")) return false;
+    const editor = document.getElementById("note-content"), preview = document.getElementById("note-markdown-view");
+    const target = editor && !editor.hidden && getComputedStyle(editor).display !== "none" ? editor : preview;
+    if (!target || document.documentElement.classList.contains("sticky-collapsed")) return false;
+    target.focus({ preventScroll: true });
+    const range = document.createRange();range.selectNodeContents(target);
+    const selection = window.getSelection();selection?.removeAllRanges();selection?.addRange(range);return true;
+  };
+  document.addEventListener("mailnotes-select-all", selectNoteText);
+  document.addEventListener("keydown", event => {
+    if ((event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === "a" && selectNoteText()) event.preventDefault();
+  }, true);
+
   const footer = document.getElementById("native-editor-footer");if (footer) footer.hidden = false;
   const originalFetch = window.fetch.bind(window);
   window.fetch = (input, init) => {
@@ -23,6 +41,29 @@ if (nativeEditorMode) {
     if (url.origin !== window.location.origin) return originalFetch(input, init);
     const headers = new Headers(init?.headers ?? (input instanceof Request ? input.headers : undefined));
     headers.set("X-MailNotes-Editor-Session", nativeEditorToken);
+    if (nativeStickyId) {
+      headers.set("X-MailNotes-Sticky", "1");
+      const json = (data: unknown) => Promise.resolve(new Response(JSON.stringify(data), { headers: { "Content-Type": "application/json" } }));
+      if (url.pathname === "/version") return originalFetch(input, { ...init, headers }).then(async response => {
+        const info = await response.json();return new Response(JSON.stringify({ ...info, debugEnabled: false, capabilities: { noteImages: true, stickyNotes: true, fileLinks: info.capabilities?.stickyFileLinks === true } }), { headers: { "Content-Type": "application/json" } });
+      });
+      if (["/note/tags", "/note/persons", "/tags", "/persons", "/backlinks"].includes(url.pathname)) return json([]);
+      if (url.pathname === "/mail/refresh") return json({ ok: true, mailNotesId: nativeStickyId });
+      if (url.pathname === "/filelinks" || url.pathname.startsWith("/filelinks/")) {
+        url.pathname = url.pathname.replace("/filelinks", "/sticky/files");
+        url.searchParams.set("id", nativeStickyId);url.searchParams.set("token", nativeEditorToken);
+        return originalFetch(url.href, { ...init, headers });
+      }
+      if (url.pathname === "/pendingopen") return json({ found: false });
+      if (url.pathname === "/repairqueue/count") return json({ count: 0 });
+      if (url.pathname === "/note/lock/settings") return json({ enabled: false });
+      if (url.pathname === "/versioning") return json({ enabled: false });
+      if (url.pathname === "/note" || url.pathname === "/note/image") {
+        url.pathname = url.pathname === "/note" ? "/sticky/note" : "/sticky/image";
+        url.searchParams.set("id", nativeStickyId);url.searchParams.set("token", nativeEditorToken);
+        return originalFetch(url.href, { ...init, headers });
+      }
+    }
     return originalFetch(input, { ...init, headers });
   };
   let ready: Promise<any> | null = null;

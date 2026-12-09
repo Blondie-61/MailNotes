@@ -2,9 +2,10 @@ const fs=require('fs'),path=require('path'),os=require('os'),http=require('http'
 const root=path.resolve(__dirname,'..');
 (async()=>{const temp=fs.mkdtempSync(path.join(os.tmpdir(),'mn-native-editor-'));let server;
 try {
- let ready=false,closed=false,failSave=false,filesRevision=0,files=[],saves=[],revision=1,content='**Basis**',locked=false,mailRequests=[];
+ let copies=[];let ready=false,closed=false,failSave=false,filesRevision=0,files=[],saves=[],revision=1,content='**Basis**',locked=false,mailRequests=[];
  const identity={mailNotesId:'note-A',messageId:'<native@example.invalid>',itemId:'stored-item',conversationId:'conv',mailboxAddress:'test@example.invalid',subject:'Editor-Test',senderName:'Test',senderAddress:'sender@example.invalid',mailDate:'2026-12-08T08:00:00Z'};
  const test=`
+ localStorage.setItem("mailnotes-sticky-color","cream");
  const assert=(v,m)=>{if(!v)throw Error(m)};const pause=ms=>new Promise(r=>setTimeout(r,ms));
  const until=async(fn,label)=>{for(let i=0;i<100;i++){if(await fn())return;await pause(50)}throw Error(label)};
  window.addEventListener('load',async()=>{try{
@@ -15,6 +16,7 @@ try {
  assert(getComputedStyle(document.querySelector('.app-header')).display==='none','large mode hides taskpane navigation');
  assert(document.getElementById('note-markdown-view').querySelector('strong')?.textContent==='Basis','same rich preview renders saved text');
  document.querySelector('#links-list a.link-open').click();await until(async()=>{const s=await(await fetch('/test/state')).json();return s.mailRequests.length===1},'native mail link not queued');const mailState=await(await fetch('/test/state')).json();assert(mailState.mailRequests[0]==='mailnotes:51cab944-0920-4f5e-a5e7-34672f3a01d1','native link preserves original target for Outlook');
+ Array.from(document.querySelectorAll('.sticky-actions button')).find(b=>b.textContent==='Als Haftnotiz kopieren').click();await until(async()=>{return(await(await fetch('/test/state')).json()).copies.length===1},'copy button missing');const copyState=await(await fetch('/test/state')).json();assert(copyState.copies[0].color==='white','new copies must default to white');assert(copyState.copies[0].mailNotesId==='note-A'&&copyState.copies[0].editorSession==='session-token','copy must use saved source and native owner');
  const view=document.getElementById('note-markdown-view'),editor=document.getElementById('note-content');
  view.dispatchEvent(new MouseEvent('click',{bubbles:true,detail:1}));await pause(50);
  assert(!editor.hidden&&editor.contentEditable==='true','click opens inherited editor');
@@ -41,14 +43,15 @@ try {
   const url=new URL(req.url,'http://localhost');let body='';for await(const chunk of req)body+=chunk;
   let input={};try{input=req.headers['content-type']?.includes('application/json')?JSON.parse(body||'{}'):Object.fromEntries(new URLSearchParams(body))}catch{}
   const reply=(data,status=200)=>{res.writeHead(status,{'Content-Type':'application/json'});res.end(JSON.stringify(data))};
-  if(url.pathname==='/test/state')return reply({ready,closed,saves,content,locked,mailRequests});
+  if(url.pathname==='/test/state')return reply({ready,closed,saves,content,locked,mailRequests,copies});
   if(url.pathname==='/test/drop'){filesRevision++;files=[{id:'f1',name:'reference.pdf',path:'/tmp/reference.pdf',platform:'macos',local:true}];return reply({ok:true})}
   if(url.pathname==='/test/fail'){failSave=true;return reply({ok:true})}if(url.pathname==='/test/recover'){failSave=false;return reply({ok:true})}
   if(url.pathname==='/editor/session')return reply({state:closed?'closed':'open',identity,filesRevision,ready,closeRequested:false,closeRevision:0,feedback:files.length?'1 Datei verknüpft.':'',editedBeforeOpen:false});
   if(url.pathname==='/editor/mail-link'){mailRequests.push(input.url);return reply({ok:true})}
   if(url.pathname==='/editor/ready'){ready=true;return reply({ok:true})}if(url.pathname==='/editor/close'){closed=true;return reply({ok:true})}
+  if(url.pathname==='/sticky/create'){copies.push(input);return reply({ok:true,id:'new-copy'})}
   if(url.pathname==='/resolve')return reply({found:true,type:'mail',title:'Verknüpfte Testmail',itemId:'target-item',mailboxAddress:'test@example.invalid'});
-  if(url.pathname==='/version')return reply({version:'1.4.2.0',debugEnabled:false,capabilities:{noteImages:true,noteWorkflow:true,fileLinks:true,noteVersions:true,iconAppearance:true,noteLock:true,noteAutoLock:true,nativeEditor:true}});
+  if(url.pathname==='/version')return reply({version:'1.4.2.0',debugEnabled:false,capabilities:{noteImages:true,noteWorkflow:true,fileLinks:true,noteVersions:true,iconAppearance:true,noteLock:true,noteAutoLock:true,nativeEditor:true,stickyNotes:true}});
   if(url.pathname==='/note'&&req.method==='POST'){
    if(req.headers['x-mailnotes-editor-session']!=='session-token')return reply({error:'missing_native_owner_header'},423);
    saves.push(input);if(failSave)return reply({error:'test_failure'},500);

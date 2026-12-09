@@ -1,4 +1,5 @@
-import { nativeEditorMode, nativeEditorToken, nativeEditorInitialState, nativeEditorRequest } from "./nativeEditorBridge";
+import { initializeStickyNotes, setStickySupported, setupStickyEditor, refreshStickyState } from "./stickyNotes";
+import { nativeStickyId, nativeEditorMode, nativeEditorToken, nativeEditorInitialState, nativeEditorRequest } from "./nativeEditorBridge";
 import { NoteEditorClient } from "./noteEditorClient";
 import { NoteAutoLockClient } from "./noteAutoLock";
 import { NoteLockClient } from "./noteLock";
@@ -315,6 +316,7 @@ Office.onReady((info) => {
 
 async function runOutlook() {
   setupButtons();
+  initializeStickyNotes(AgentUrl, url => openMailNotesLink(url));
   noteAutoLock.initialize();
   noteHistory.initialize();
   iconAppearance.initialize();
@@ -1242,10 +1244,9 @@ function appendNoteMarkdown(parent: Node, text: string, checkboxCounter: { value
           image.alt = unescapeNoteMarkdown(match[1]);
           image.src = historicalUrl || (upload
             ? "data:" + upload.mediaType + ";base64," + upload.dataBase64
-            : AgentUrl + "/note/image?" + new URLSearchParams({
-                mailNotesId: currentMailNotesId,
-                imageId
-              }).toString());
+            : typeof nativeStickyId !== "undefined" && nativeStickyId
+              ? AgentUrl + "/sticky/image?" + new URLSearchParams({ id: nativeStickyId, token: nativeEditorToken, imageId }).toString()
+              : AgentUrl + "/note/image?" + new URLSearchParams({ mailNotesId: currentMailNotesId, imageId }).toString());
           checkboxCounter.value += (match[0].match(/[□☑]/g) || []).length;
           parent.appendChild(image);
           cursor += match[0].length;
@@ -4969,13 +4970,14 @@ async function supportsNoteImages(): Promise<boolean> {
     const response = await fetch(AgentUrl + "/version");
     if (!response.ok) return false;
     const info = await response.json();
+    setStickySupported(info.capabilities?.stickyNotes === true);
     noteWorkflowSupported = info.capabilities?.noteWorkflow === true;
     fileLinksSupported = info.capabilities?.fileLinks === true;
     noteHistory.setSupported(info.capabilities?.noteVersions === true);
     iconAppearance.setSupported(info.capabilities?.iconAppearance === true);
     noteLock.setSupported(info.capabilities?.noteLock === true);
     noteAutoLock.setSupported(info.capabilities?.noteAutoLock === true);
-    if (!nativeEditorMode) noteEditor.setSupported(info.capabilities?.nativeEditor === true);
+    if (!nativeEditorMode) { noteEditor.setSupported(info.capabilities?.nativeEditor === true);noteEditor.setStickySupported(info.capabilities?.stickyDirectCopy === true); }
     return info.capabilities?.noteImages === true;
   } catch {
     return false;
@@ -8120,6 +8122,7 @@ async function initializeNativeEditorRuntime(): Promise<void> {
     if (polling) return;polling = true;
     try {
       const state = await nativeEditorRequest("/editor/session");
+      refreshStickyState(state);
       if (state.filesRevision !== filesRevision) { filesRevision = state.filesRevision;await renderFileLinks(itemChangeSequence); }
       if (state.feedback && document.getElementById("native-editor-discard")?.hidden !== false) setText("native-editor-feedback", state.feedback);
       if (state.closeRequested && state.closeRevision > closeRevision) { closeRevision = state.closeRevision;await finishNativeEditor(); }
@@ -8128,5 +8131,7 @@ async function initializeNativeEditorRuntime(): Promise<void> {
       const discard = document.getElementById("native-editor-discard");if (discard) discard.hidden = false;
     } finally { polling = false; }
   }, 600);
+  setupStickyEditor({ close: () => finishNativeEditor(), flush: () => requestAutosave(true), mailId: () => currentMailNotesId,
+    confirmDelete: () => confirmNoteDeletion("Haftnotiz wirklich löschen?", "Diese eigenständige Kopie wird dauerhaft gelöscht. Die ursprüngliche E-Mail-Notiz bleibt erhalten.") });
   await nativeEditorRequest("/editor/ready", {});
 }

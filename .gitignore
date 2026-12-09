@@ -53,3 +53,7 @@ src/taskpane/taskpane.txt
 *.rtf
 # Finder-Metadaten
 ._*
+
+# Local native-host / installed Add-in copies
+/Addin/
+/libcgsqlite3.dylib
