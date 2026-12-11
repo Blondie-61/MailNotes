@@ -8,7 +8,7 @@ function localDate(value: string) {
   const date = value ? new Date(value) : new Date(Date.now() + 5 * 60000);
   return new Date(date.getTime() - date.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
 }
-function dialog(title: string, build: (body: HTMLDivElement, actions: HTMLDivElement, finish: () => void, error: (message: string) => void) => void | (() => void)): Promise<void> {
+export function dialog(title: string, build: (body: HTMLDivElement, actions: HTMLDivElement, finish: () => void, error: (message: string) => void) => void | (() => void)): Promise<void> {
   return new Promise(resolve => {
     const modal = document.createElement('dialog');modal.className = 'sticky-policy-dialog';
     const heading = document.createElement('h3');heading.textContent = title;

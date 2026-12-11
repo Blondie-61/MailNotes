@@ -1,3 +1,4 @@
+import { editStickyAppearance } from './stickyAppearance';
 import { setupStickyPolicies, refreshStickyPolicies } from "./stickyPolicies";
 import { stickyColors, applyStickyColor } from "./stickyPalette";
 import { nativeEditorMode, nativeEditorToken, nativeStickyId, nativeEditorInitialState } from "./nativeEditorBridge";
@@ -174,19 +175,26 @@ export function setupStickyEditor(options: { flush: () => Promise<boolean>; mail
       if (!close.disabled) void close.onclick?.call(close, event);
     });
     // Keep the color swatch at the far right of the subject line.
+    const expanded = async (action: () => Promise<void>) => {
+      await closePalette();const folded = document.documentElement.classList.contains("sticky-collapsed");
+      if (folded) await setFolded(false);
+      let enlarged = false;
+      try {
+        if (nativeEditorInitialState.supportsPopup === true) { await setPopup(true);enlarged = true; }
+        await action();
+      } finally { if (enlarged) await setPopup(false);if (folded) await setFolded(true); }
+    };
     const policyButtons = nativeEditorInitialState.supportsPolicies === true ? setupStickyPolicies({
       request: (path, values, method) => stickyRequest(path, values, true, method), button,
-      expanded: async action => {
-        await closePalette();const folded = document.documentElement.classList.contains("sticky-collapsed");
-        if (folded) await setFolded(false);
-        let enlarged = false;
-        try {
-          if (nativeEditorInitialState.supportsPopup === true) { await setPopup(true);enlarged = true; }
-          await action();
-        } finally { if (enlarged) await setPopup(false);if (folded) await setFolded(true); }
-      }, status, initial: nativeEditorInitialState.policy
+      expanded, status, initial: nativeEditorInitialState.policy
     }) : [];
-    row.append(...policyButtons, pin, mail, close, colorWrap);
+    const appearanceButtons: HTMLButtonElement[] = [];
+    if (nativeEditorInitialState.supportsAppearance === true) {
+      const ghost = button("Ghostmode", async () => editStickyAppearance({ request: stickyRequest, expanded, flush: options.flush }), "Deckkraft & Ghostmode");
+      icon(ghost, '<path d="M5 21V10a7 7 0 0 1 14 0v11l-3-2-4 2-4-2z"/><path d="M9 10h.01M15 10h.01"/>');
+      appearanceButtons.push(ghost);
+    }
+    row.append(...policyButtons, ...appearanceButtons, pin, mail, close, colorWrap);
   }
   const heading = document.querySelector("#note-card .note-title-row");if (heading) {
     if (nativeStickyId) {

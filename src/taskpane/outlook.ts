@@ -1357,6 +1357,7 @@ function traceNoteMarkdownRender(view: HTMLElement, source: string): void {
 // verwendet dieselben Kaestchen wie die bisherigen Unicode-Checkboxen.
 function setupNoteMarkdownViewEvents(editor: HTMLElement, markdownView: HTMLElement): void {
   markdownView.addEventListener("paste", (event) => pasteNoteImage(event, editor));
+  setupNoteImageDrop(markdownView, editor);
   markdownView.addEventListener("click", (event) => {
     const checkbox = event.target instanceof Element
       ? event.target.closest<HTMLElement>(".note-markdown-checkbox") : null;
@@ -2191,6 +2192,7 @@ function setupButtons() {
     document.getElementById("note-content") as HTMLElement;
 
   noteContent?.addEventListener("paste", (event) => pasteNoteImage(event, noteContent));
+  if (noteContent) setupNoteImageDrop(noteContent, noteContent);
 
   const traceReminderInput = (event: Event) => {
     const target = event.target instanceof Element
@@ -5029,6 +5031,20 @@ async function insertNoteImageFile(image: File, editor: HTMLElement, target: Not
   return true;
 }
 
+let nativeImageDialogInsert: ((file: File) => Promise<void>) | null = null;
+function dropNoteImage(event: DragEvent, editor: HTMLElement): void {
+  const image = noteClipboardImage(event.dataTransfer);
+  if (!image || noteLock.readOnly || !noteImageState || autosaveSuppressed) return;
+  event.preventDefault();event.stopPropagation();
+  const target = captureNoteImageTarget(editor);if (!target) return;
+  void insertNoteImageFile(image, editor, target).catch(error => setAutosaveStatus(error.message || String(error)));
+}
+function setupNoteImageDrop(target: HTMLElement, editor: HTMLElement): void {
+  target.addEventListener("dragover", event => {
+    if (!noteLock.readOnly && noteImageState && Array.from(event.dataTransfer?.items || []).some(item => item.kind === "file" && ["image/png", "image/jpeg"].includes(item.type))) event.preventDefault();
+  });
+  target.addEventListener("drop", event => dropNoteImage(event, editor));
+}
 function pasteNoteImage(event: ClipboardEvent, editor: HTMLElement): void {
   if (noteLock.readOnly || !noteImageState || autosaveSuppressed || !event.clipboardData) return;
   const image = noteClipboardImage(event.clipboardData);
@@ -5066,7 +5082,7 @@ function openNoteImageDialog(editor: HTMLElement): void {
   const actions = document.createElement("div");actions.className = "note-image-actions";
   const cancel = document.createElement("button");cancel.type = "button";cancel.className = "confirm-button";cancel.textContent = "Abbrechen";
   const close = () => {
-    active = false;noteMarkdownImageDialogOpen = false;dialog.close();dialog.remove();
+    active = false;noteMarkdownImageDialogOpen = false;nativeImageDialogInsert = null;dialog.close();dialog.remove();
     if (target.sequence === itemChangeSequence && target.state === noteImageState) {
       editor.focus();
       if ((inserted || getEditorText("note-content") === target.source) && editor.contains(target.range.commonAncestorContainer)) {
@@ -5081,7 +5097,12 @@ function openNoteImageDialog(editor: HTMLElement): void {
     catch (error) { if (active) feedback.textContent = error instanceof Error ? error.message : "Das Bild konnte nicht eingefügt werden."; }
     finally { busy = false;choose.disabled = false; }
   };
-  choose.addEventListener("click", () => file.click());
+  nativeImageDialogInsert = insert;
+  choose.addEventListener("click", () => {
+    if (nativeStickyId && nativeEditorInitialState?.supportsNativeImages === true) {
+      void nativeEditorRequest("/editor/image-picker", {}).catch(error => { if (active) feedback.textContent = error.message || String(error); });
+    } else file.click();
+  });
   file.addEventListener("change", () => { const image = file.files?.[0];file.value = "";if (image) void insert(image); });
   paste.addEventListener("paste", event => {
     event.preventDefault();
@@ -8116,6 +8137,20 @@ async function initializeNativeEditorRuntime(): Promise<void> {
   });
   document.addEventListener("keydown", event => {
     if (event.key === "Escape" && !event.defaultPrevented && !document.querySelector("dialog[open], .confirm-overlay:not([hidden])") && !noteMarkdownLinkDialogOpen && !noteMarkdownImageDialogOpen) { event.preventDefault();void finishNativeEditor(); }
+  });
+  let nativeImageQueue = Promise.resolve();
+  document.addEventListener("mailnotes-native-image", (event: CustomEvent) => {
+    if (!nativeStickyId) return;
+    const image = event.detail;
+    nativeImageQueue = nativeImageQueue.then(async () => {
+      if (!image || !["image/png", "image/jpeg"].includes(image.mediaType) || typeof image.dataBase64 !== "string") throw new Error("Kein PNG- oder JPEG-Bild erhalten.");
+      const bytes = Uint8Array.from(atob(image.dataBase64), character => character.charCodeAt(0));
+      const file = new File([bytes], image.name || "Bild.png", { type: image.mediaType });
+      if (nativeImageDialogInsert) { await nativeImageDialogInsert(file);return; }
+      const editor = document.getElementById("note-content");if (!editor) return;
+      const target = captureNoteImageTarget(editor);if (!target) throw new Error("Die Notiz ist noch nicht bereit fuer das Bild.");
+      await insertNoteImageFile(file, editor, target);
+    }).catch(error => setAutosaveStatus(error.message || String(error)));
   });
   let filesRevision = nativeEditorInitialState?.filesRevision ?? 0, closeRevision = 0, polling = false;
   window.setInterval(async () => {

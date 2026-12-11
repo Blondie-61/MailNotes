@@ -1657,7 +1657,7 @@ button:disabled {
 
 .note-format-toolbar button:disabled { opacity: .35; cursor: default; }
 .note-format-toolbar button:disabled:hover { background: transparent; }
-.note-image-dialog { box-sizing: border-box; width: min(340px, calc(100vw - 32px)); padding: 18px; border: 1px solid #c7c7cc; border-radius: 12px; color: #242424; background: #fff; box-shadow: 0 10px 35px #0003; }
+.note-image-dialog { max-height: calc(100vh - 20px); overflow: auto; box-sizing: border-box; width: min(340px, calc(100vw - 32px)); padding: 18px; border: 1px solid #c7c7cc; border-radius: 12px; color: #242424; background: #fff; box-shadow: 0 10px 35px #0003; }
 .note-image-dialog::backdrop { background: #0003; }
 .note-image-dialog h3 { margin: 0 0 10px; font-size: 17px; }
 .note-image-dialog p { margin: 8px 0 12px; font-size: 13px; }
@@ -1833,7 +1833,9 @@ button:disabled {
 
 .desktop-sticky body { display: flex; flex-direction: column; }
 .desktop-sticky #app { flex: 1 1 auto; height: auto; min-height: 0; width: 100%; padding-bottom: 4px; }
-.desktop-sticky #native-editor-footer { flex: 0 0 auto; position: static; box-sizing: border-box; max-height: 25vh; overflow: auto; scrollbar-width: none; }
+/* Reserve one compact status line so saving/waking never resizes the paper.
+   Longer error messages may still grow to remain readable. */
+.desktop-sticky #native-editor-footer { flex: 0 0 auto; position: static; box-sizing: border-box; min-height: 18px; line-height: 14px; max-height: 25vh; overflow: auto; scrollbar-width: none; }
 .desktop-sticky .link-subtitle:empty { display: none; }
 
 .sticky-collapsed .note-editor-wrap, .sticky-collapsed .links-list,
