@@ -3,6 +3,13 @@ const os = require("os");
 const packageTools = require("./addin-package.cjs");
 
 try {
+  if (process.platform === "darwin" && process.env.MAILNOTES_AGENT_ADDIN) {
+    const installedApp = path.join(os.homedir(), "Library/Application Support/MailNotes/Agent/MailNotesAgent.app").toLowerCase();
+    const target = path.resolve(process.env.MAILNOTES_AGENT_ADDIN).toLowerCase();
+    if (target === installedApp || target.startsWith(installedApp + path.sep)) {
+      throw new Error("Das installierte Mac-App-Paket nur ueber die Agent-Bereitstellung aktualisieren. Fuer Add-in-Updates MAILNOTES_AGENT_ADDIN weglassen; das Live-Add-in wird automatisch aktualisiert.");
+    }
+  }
   const source = path.resolve(__dirname, "../dist");
   packageTools.seal(source);
   if (process.platform === "darwin") {

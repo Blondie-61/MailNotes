@@ -1,19 +1,21 @@
+import { setupStickyPolicies, refreshStickyPolicies } from "./stickyPolicies";
 import { stickyColors, applyStickyColor } from "./stickyPalette";
 import { nativeEditorMode, nativeEditorToken, nativeStickyId, nativeEditorInitialState } from "./nativeEditorBridge";
 let foldTarget: boolean | null = null, foldDeadline = 0;
 export function refreshStickyState(state: any) {
+  refreshStickyPolicies(state);
   if (!nativeStickyId || typeof state.collapsed !== "boolean") return;
   if (foldTarget !== null && state.collapsed !== foldTarget && Date.now() < foldDeadline) return;
   foldTarget = null;document.documentElement.classList.toggle("sticky-collapsed", state.collapsed);
 }
 let supported = false, sourcePolling = false, relayTimer: number | undefined;
 let agentUrl = "", openMail: (url: string) => Promise<void>;
-export async function stickyRequest(path: string, values?: Record<string, string>, authenticated = true) {
+export async function stickyRequest(path: string, values?: Record<string, string>, authenticated = true, method = values ? "POST" : "GET") {
   const params = new URLSearchParams({ ...(authenticated && nativeStickyId ? { id: nativeStickyId, token: nativeEditorToken } : {}), ...values });
   const controller = new AbortController(), timer = window.setTimeout(() => controller.abort(), 15000);
   try {
-    const response = await fetch(agentUrl + path + (values ? "" : "?" + params), {
-      ...(values ? { method: "POST", body: params } : {}), headers: { "X-MailNotes-Sticky": "1" }, signal: controller.signal
+    const response = await fetch(agentUrl + path + (method === "GET" ? "?" + params : ""), {
+      method, ...(method !== "GET" ? { body: params } : {}), headers: { "X-MailNotes-Sticky": "1" }, signal: controller.signal
     });
     const data = await response.json();if (!response.ok) throw new Error(data.message || "Haftnotiz nicht verfügbar.");return data;
   } finally { window.clearTimeout(timer); }
@@ -51,7 +53,7 @@ export function setupStickyEditor(options: { flush: () => Promise<boolean>; mail
   const palette = document.createElement("div");palette.className = "sticky-palette";palette.hidden = true;palette.setAttribute("role", "menu");
   const colorButton = document.createElement("button");colorButton.type = "button";colorButton.className = "sticky-color-button";colorButton.title = "Hintergrundfarbe";colorButton.setAttribute("aria-label", "Hintergrundfarbe");colorButton.setAttribute("aria-expanded", "false");
   const paintPalette = () => { colorButton.style.background = stickyColors.find(c => c.id === color)?.hex || stickyColors[0].hex;for (const b of Array.from(palette.querySelectorAll("button"))) b.setAttribute("aria-checked", String(b.dataset.color === color)); };
-  let paletteRestoreCollapsed = false, paletteBusy = false;
+  let paletteRestoreCollapsed = false, paletteBusy = false, paletteRestoreSize = false;
   let paletteClosing: Promise<void> | null = null;
   const setFolded = async (collapsed: boolean) => {
     const before = document.documentElement.classList.contains("sticky-collapsed");
@@ -69,12 +71,22 @@ export function setupStickyEditor(options: { flush: () => Promise<boolean>; mail
     throw new Error("Die Fenstergröße konnte noch nicht geändert werden.");
     } catch (error) { foldTarget = null;document.documentElement.classList.toggle("sticky-collapsed", before);throw error; }
   };
+  const setPopup = async (expanded: boolean) => {
+    if (!nativeStickyId || nativeEditorInitialState.supportsPopup !== true) return;
+    await stickyRequest('/sticky/popup', { expanded: expanded ? '1' : '0' });
+    for (let attempt = 0; attempt < 40; attempt++) {
+      const state = await stickyRequest('/sticky/session');refreshStickyState(state);
+      if (state.popupExpanded === expanded) return;
+      await new Promise(resolve => window.setTimeout(resolve, 75));
+    }
+    throw new Error('Die Fenstergröße konnte noch nicht geändert werden.');
+  };
   const closePalette = (): Promise<void> => {
     if (paletteClosing) return paletteClosing;
     palette.hidden = true;colorButton.setAttribute("aria-expanded", "false");
-    if (!paletteRestoreCollapsed) return Promise.resolve();
-    paletteRestoreCollapsed = false;
-    const pending = setFolded(true).catch(error => { status(error.message); });
+    if (!paletteRestoreCollapsed && !paletteRestoreSize) return Promise.resolve();
+    const restoreFolded = paletteRestoreCollapsed, restoreSize = paletteRestoreSize;paletteRestoreCollapsed = paletteRestoreSize = false;
+    const pending = (async () => { if (restoreSize) await setPopup(false);if (restoreFolded) await setFolded(true); })().catch(error => { status(error.message); });
     paletteClosing = pending;void pending.finally(() => { if (paletteClosing === pending) paletteClosing = null; });return pending;
   };
   colorButton.onclick = async () => {
@@ -85,6 +97,9 @@ export function setupStickyEditor(options: { flush: () => Promise<boolean>; mail
       if (paletteClosing) await paletteClosing;
       if (nativeStickyId && document.documentElement.classList.contains("sticky-collapsed")) {
         await setFolded(false);paletteRestoreCollapsed = true;
+      }
+      if (nativeStickyId && nativeEditorInitialState.supportsPopup === true && (window.innerHeight < 220 || window.innerWidth < 300)) {
+        await setPopup(true);paletteRestoreSize = true;
       }
       palette.hidden = false;colorButton.setAttribute("aria-expanded", "true");
     } catch (error) { status(error.message); }
@@ -131,7 +146,11 @@ export function setupStickyEditor(options: { flush: () => Promise<boolean>; mail
             await new Promise(resolve => window.setTimeout(resolve, 100));
           }
         }
-        if (!await options.confirmDelete()) return;
+        let confirmed = false;
+        if (nativeEditorInitialState.supportsPopup === true) await setPopup(true);
+        try { confirmed = await options.confirmDelete(); }
+        finally { if (nativeEditorInitialState.supportsPopup === true) await setPopup(false); }
+        if (!confirmed) return;
         if (!await options.flush()) throw new Error("Bitte zuerst den Speicherfehler beheben.");
         await stickyRequest("/sticky/delete", {});return;
       }
@@ -155,7 +174,19 @@ export function setupStickyEditor(options: { flush: () => Promise<boolean>; mail
       if (!close.disabled) void close.onclick?.call(close, event);
     });
     // Keep the color swatch at the far right of the subject line.
-    row.append(pin, mail, close, colorWrap);
+    const policyButtons = nativeEditorInitialState.supportsPolicies === true ? setupStickyPolicies({
+      request: (path, values, method) => stickyRequest(path, values, true, method), button,
+      expanded: async action => {
+        await closePalette();const folded = document.documentElement.classList.contains("sticky-collapsed");
+        if (folded) await setFolded(false);
+        let enlarged = false;
+        try {
+          if (nativeEditorInitialState.supportsPopup === true) { await setPopup(true);enlarged = true; }
+          await action();
+        } finally { if (enlarged) await setPopup(false);if (folded) await setFolded(true); }
+      }, status, initial: nativeEditorInitialState.policy
+    }) : [];
+    row.append(...policyButtons, pin, mail, close, colorWrap);
   }
   const heading = document.querySelector("#note-card .note-title-row");if (heading) {
     if (nativeStickyId) {

@@ -2,9 +2,10 @@ const fs=require('fs'),path=require('path'),os=require('os'),http=require('http'
 const root=path.resolve(__dirname,'..');
 (async()=>{const temp=fs.mkdtempSync(path.join(os.tmpdir(),'mn-native-editor-'));let server;
 try {
- let deleted=false,collapsed=false,drags=0,color='mint',topmost=false,originalWrites=0;let ready=false,closed=false,failSave=false,filesRevision=0,files=[],saves=[],revision=1,content='**Basis**',locked=false,mailRequests=[];
+ let popupExpanded=false,popupCalls=[];let inventoryClosed=false,titleAccess=true;let policy={context:{enabled:false,foregroundOnly:true,appId:'',appName:'',titleContains:''},reminderUtc:'',reminderNotifiedUtc:''};let deleted=false,collapsed=false,drags=0,color='mint',topmost=false,originalWrites=0;let ready=false,closed=false,failSave=false,filesRevision=0,files=[],saves=[],revision=1,content='**Basis**',locked=false,mailRequests=[];
  const identity={mailNotesId:'note-A',messageId:'<native@example.invalid>',itemId:'stored-item',conversationId:'conv',mailboxAddress:'test@example.invalid',subject:'Editor-Test',senderName:'Test',senderAddress:'sender@example.invalid',mailDate:'2026-12-08T08:00:00Z'};
  const test=`
+ const policyMode=${Boolean(process.env.MN_STICKY_POLICIES_TEST)};
  const deleteMode=${Boolean(process.env.MN_STICKY_DELETE_TEST)};
  const assert=(v,m)=>{if(!v)throw Error(m)};const pause=ms=>new Promise(r=>setTimeout(r,ms));
  const until=async(fn,label)=>{for(let i=0;i<120;i++){if(await fn())return;await pause(50)}throw Error(label)};
@@ -13,6 +14,79 @@ try {
  assert(document.documentElement.classList.contains('desktop-sticky'),'sticky appearance missing');
  await until(()=>document.getElementById('file-links-list').textContent.includes('Reference.pdf'),'copied file link not displayed');
  const header=document.querySelector('.note-title-row'),actions=document.querySelector('.sticky-actions');
+ if(policyMode){
+   await fetch('/test/deny-access',{method:'POST'});
+   document.querySelector('[aria-label="An ein Fenster koppeln"]').click();
+   await until(()=>document.querySelector('.sticky-policy-dialog'),'context dialog missing');
+   await until(()=>!document.querySelector('.sticky-policy-permission').hidden,'permission panel missing');
+   Array.from(document.querySelectorAll('.sticky-policy-dialog button')).find(b=>b.textContent==='Freigeben').click();
+   await until(()=>document.querySelector('.sticky-policy-error')?.textContent.includes('Gerätesteuerung'),'permission guidance missing');
+   await fetch('/test/grant-access',{method:'POST'});
+   Array.from(document.querySelectorAll('.sticky-policy-dialog button')).find(b=>b.textContent==='Aktualisieren').click();
+   await until(()=>document.querySelector('.sticky-policy-permission').hidden && document.querySelector('.sticky-policy-error').hidden,'permission guidance must disappear after access succeeds');
+   const picker=document.querySelector('.sticky-window-dialog'),windowList=document.querySelector('.sticky-window-list');
+   const naturalHeight=windowList.getBoundingClientRect().height;
+   assert(Math.abs(picker.getBoundingClientRect().height-(innerHeight-24))<2,'picker must fill available host height');
+   picker.style.maxHeight='none';picker.style.height='1100px';picker.style.width='640px';await pause(50);
+   assert(windowList.getBoundingClientRect().height>naturalHeight+250 && windowList.getBoundingClientRect().height>330,'window list must grow beyond former fixed cap');
+   const largeWidth=windowList.getBoundingClientRect().width;picker.style.width='400px';picker.style.height='700px';await pause(50);
+   assert(windowList.getBoundingClientRect().width<largeWidth-150,'window list must follow host width');
+   assert(document.querySelector('.sticky-policy-actions').getBoundingClientRect().bottom<picker.getBoundingClientRect().bottom,'actions must stay inside resized picker');
+   picker.style.maxHeight='';picker.style.height='';picker.style.width='';
+   document.querySelector('[data-policy=enabled]').checked=true;
+   await until(()=>document.querySelectorAll('[data-window-key]').length>=3,'window inventory missing');
+   assert(document.querySelectorAll('.sticky-window-group').length===2,'inventory must group windows by app');
+   const choices=Array.from(document.querySelectorAll('[data-window-key]'));
+   choices.find(b=>b.closest('label').textContent.includes('/Projects/One')).click();
+   choices.find(b=>b.closest('label').textContent.includes('Other document')).click();
+   assert(document.querySelector('.sticky-window-status').textContent.includes('2 ausgewählt'),'multi-selection count');
+   document.querySelector('[data-policy=foreground]').checked=false;
+   Array.from(document.querySelectorAll('.sticky-policy-dialog button')).find(b=>b.textContent==='Speichern').click();
+   await until(()=>!document.querySelector('.sticky-policy-dialog'),'context save did not close dialog');
+   await until(async()=>!(await(await fetch('/test/state')).json()).popupExpanded,'dialog close must restore original window size');
+   let p=(await(await fetch('/test/state')).json()).policy;
+   assert(p.context.enabled&&p.context.targets.length===2&&!p.context.foregroundOnly,'multi-target background rule not saved');
+   assert(p.context.targets.some(t=>t.path==='/Projects/One')&&p.context.targets.some(t=>t.title==='Other document'),'path and title targets must persist');
+   await fetch('/test/window-closed',{method:'POST'});
+   document.querySelector('[aria-label="Fensterzuordnung ändern"]').click();
+   await until(()=>document.querySelector('.sticky-window-unavailable'),'closed target must remain listed');
+   assert(document.querySelectorAll('[data-window-key]:checked').length===2,'closed target must retain selection');
+   document.querySelector('input[aria-label="Fenster suchen"]').value='Other';document.querySelector('input[aria-label="Fenster suchen"]').dispatchEvent(new Event('input'));
+   assert(document.querySelectorAll('.sticky-window-item').length===1,'search must filter window inventory');
+   Array.from(document.querySelectorAll('.sticky-policy-dialog button')).find(b=>b.textContent==='Abbrechen').click();
+   await until(()=>!document.querySelector('.sticky-policy-dialog'),'window picker cancel');
+   await until(()=>!document.querySelector('[aria-label="Fensterzuordnung ändern"]').disabled,'window picker must release action');
+   document.querySelector('[aria-label="Erinnerung einstellen"]').click();
+   await until(()=>document.querySelector('[data-snooze]'),'reminder dialog missing');
+   assert(document.querySelectorAll('[data-snooze]').length===3,'INI presets must be used instead of hardcoded defaults');
+   document.querySelector('[data-snooze="15"]').click();
+   await until(()=>!document.querySelector('.sticky-policy-dialog'),'snooze save did not close dialog');
+   p=(await(await fetch('/test/state')).json()).policy;
+   assert(Date.parse(p.reminderUtc)>Date.now()+14*60000,'15-minute snooze not saved relative to now');
+   assert(!document.querySelector('.sticky-policy-status').hidden,'scheduled reminder status missing');
+   document.querySelector('[aria-label="Erinnerung ändern"]').click();
+   await until(()=>document.querySelector('[data-policy=date]'),'reminder edit missing');
+   await fetch('/test/change-policy',{method:'POST'});
+   document.querySelector('[data-snooze="5"]').click();
+   await until(()=>document.querySelector('.sticky-policy-error')?.textContent.includes('changed'),'stale reminder save not rejected');
+   assert(document.querySelector('.sticky-policy-dialog'),'failed save must keep dialog');
+   document.querySelector('.sticky-policy-dialog').dispatchEvent(new Event('cancel',{cancelable:true}));
+   await until(()=>!document.querySelector('.sticky-policy-clock').disabled,'cancelled reminder must release action');
+   document.querySelector('.sticky-policy-clock').click();await until(()=>document.querySelector('[data-policy=date]'),'reopen reminder');
+   Array.from(document.querySelectorAll('.sticky-policy-dialog button')).find(b=>b.textContent==='Entfernen').click();
+   await until(()=>!document.querySelector('.sticky-policy-dialog'),'reminder removal did not finish');
+   assert((await(await fetch('/test/state')).json()).policy.reminderUtc==='','reminder removal missing');
+   await until(()=>!document.querySelector('.sticky-policy-clock').disabled,'removed reminder must release action');
+   document.querySelector('.sticky-policy-clock').click();await until(()=>document.querySelector('[data-policy=date]'),'date reminder dialog');
+   const typedDate=document.querySelector('[data-policy=date]');const futureDate=new Date(Date.now()+30*60000);
+   typedDate.value=new Date(futureDate.getTime()-futureDate.getTimezoneOffset()*60000).toISOString().slice(0,16);
+   const expectedDate=new Date(typedDate.value).toISOString();
+   typedDate.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true}));
+   await until(()=>!document.querySelector('.sticky-policy-dialog'),'ENTER must save and finish date reminder');
+   assert((await(await fetch('/test/state')).json()).policy.reminderUtc===expectedDate,'ENTER must submit the keyboard-entered date and time');
+
+ }
+
  assert(header.contains(actions),'actions must share subject row');
  assert(getComputedStyle(document.body).overflowY==='hidden','outer scrollbar must be absent');
  assert(document.getElementById('note-markdown-view').getBoundingClientRect().height>100,'scrolling note content has no space');
@@ -88,13 +162,27 @@ try {
   const url=new URL(req.url,'http://localhost');let body='';for await(const chunk of req)body+=chunk;
   let input={};try{input=req.headers['content-type']?.includes('application/json')?JSON.parse(body||'{}'):Object.fromEntries(new URLSearchParams(body))}catch{}
   const reply=(data,status=200)=>{res.writeHead(status,{'Content-Type':'application/json'});res.end(JSON.stringify(data))};
-  if(url.pathname==='/test/state')return reply({ready,closed,saves,content,locked,mailRequests,color,topmost,originalWrites,collapsed,drags,deleted});
+  if(url.pathname==='/test/state')return reply({ready,closed,saves,content,locked,mailRequests,color,topmost,originalWrites,collapsed,drags,deleted,policy,popupExpanded,popupCalls});
   if(url.pathname==='/test/drop'){filesRevision++;files=[{id:'f1',name:'reference.pdf',path:'/tmp/reference.pdf',platform:'macos',local:true}];return reply({ok:true})}
   if(url.pathname==='/test/fail'){failSave=true;return reply({ok:true})}if(url.pathname==='/test/recover'){failSave=false;return reply({ok:true})}
   if(url.pathname==='/sticky/delete'){deleted=true;return reply({ok:true})}
+  if(url.pathname==='/test/change-policy'){policy.reminderUtc=new Date(Date.now()+3600000).toISOString();return reply({ok:true})}
+  if(url.pathname==='/sticky/policy')return reply({...policy,snoozeMinutes:[5,15,120]});
+  if(url.pathname==='/test/deny-access'){titleAccess=false;return reply({ok:true})}
+  if(url.pathname==='/test/grant-access'){titleAccess=true;return reply({ok:true})}
+  if(url.pathname==='/test/window-closed'){inventoryClosed=true;return reply({ok:true})}
+  if(url.pathname==='/sticky/context/windows')return reply({apps:[{id:'files',name:'Files'},{id:'editor',name:'Editor'}],windows:[...(!inventoryClosed?[{appId:'files',title:'Projects',path:'/Projects/One',windowId:'w1'}]:[]),{appId:'editor',title:'Other document',path:'',windowId:'w2'},{appId:'files',title:'',path:'',windowId:'untitled'}],titleAccess,windowsReady:true});
+  if(url.pathname==='/sticky/context/apps')return reply({apps:[{id:'files',name:'Files'}],titleAccess:true});
+  if(url.pathname==='/sticky/context'){policy.context=JSON.parse(input.context);return reply({...policy,snoozeMinutes:[5,15,120]})}
+  if(url.pathname==='/sticky/reminder'){
+   if(input.expected!==policy.reminderUtc)return reply({message:'changed' },409);
+   policy.reminderUtc=input.minutes?new Date(Date.now()+Number(input.minutes)*60000).toISOString():input.reminderUtc;
+   policy.reminderNotifiedUtc='';return reply({...policy,snoozeMinutes:[5,15,120]});
+  }
   if(url.pathname==='/sticky/drag'){drags++;return reply({ok:true})}
   if(url.pathname==='/sticky/collapse'){collapsed=input.collapsed==='1';return reply({ok:true})}
-  if(url.pathname==='/sticky/session')return reply({supportsCollapse:true,borderless:true,collapsed,state:closed?'closed':'open',identity,filesRevision,ready,closeRequested:false,closeRevision:0,color,topmost,sourceMailId:'source-id'});
+  if(url.pathname==='/sticky/popup'){popupExpanded=input.expanded==='1';popupCalls.push(popupExpanded);return reply({ok:true})}
+  if(url.pathname==='/sticky/session')return reply({supportsPopup:true,popupExpanded,windowWidth:popupExpanded?360:260,windowHeight:popupExpanded?420:120,supportsPolicies:Boolean(process.env.MN_STICKY_POLICIES_TEST),policy,supportsCollapse:true,borderless:true,collapsed,state:closed?'closed':'open',identity,filesRevision,ready,closeRequested:false,closeRevision:0,color,topmost,sourceMailId:'source-id'});
   if(url.pathname==='/sticky/files')return reply({ok:true,files:[{id:'copy-file',name:'Reference.pdf',path:'/tmp/Reference.pdf',local:true}]});
   if(url.pathname==='/sticky/files/check')return reply({ok:true,available:true});
   if(url.pathname==='/sticky/mail'){mailRequests.push('source-id');return reply({ok:true})}

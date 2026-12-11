@@ -1,11 +1,12 @@
+import { manageStickyPolicy } from "./stickyPolicies";
 import { stickyColors } from "./stickyPalette";
 const token = new URLSearchParams(location.search).get("token") || "";
 let busy = false, previous = "", deleteId = "";
-async function request(path: string, values?: Record<string, string>) {
+async function request(path: string, values?: Record<string, string>, method = values ? "POST" : "GET") {
   const params = new URLSearchParams({ id: "manager", token, ...values });
   const controller = new AbortController(), timer = setTimeout(() => controller.abort(), 10000);
   try {
-    const response = await fetch(path + (values ? "" : "?" + params), { ...(values ? { method: "POST", body: params } : {}), headers: { "X-MailNotes-Sticky": "1" }, signal: controller.signal });
+    const response = await fetch(path + (method === "GET" ? "?" + params : ""), { method, ...(method !== "GET" ? { body: params } : {}), headers: { "X-MailNotes-Sticky": "1" }, signal: controller.signal });
     const data = await response.json();if (!response.ok) throw new Error(data.message || "Haftnotizen nicht verfügbar.");return data;
   } finally { clearTimeout(timer); }
 }
@@ -14,7 +15,8 @@ async function refresh() {
   if (busy) return;busy = true;
   try {
     const state = await request("/sticky/session");if (state.closeRequested) { await request("/sticky/close", {});return; }
-    const data = await request("/sticky/list"), serialized = JSON.stringify(data.notes);
+    const data = await request("/sticky/list");
+    const serialized = JSON.stringify(data.notes.map(note => ({ ...note, reminderDue: Date.parse(note.policy?.reminderUtc || '') <= Date.now() })));
     if (serialized === previous) return;previous = serialized;
     document.getElementById("empty")!.hidden = data.notes.length > 0;
     const fragment = document.createDocumentFragment();
@@ -22,12 +24,21 @@ async function refresh() {
       const card = document.createElement("article");card.className = "note";card.style.background = stickyColors.find(c => c.id === note.color)?.hex || stickyColors[0].hex;
       const title = document.createElement("h2");title.textContent = note.title || "Haftnotiz";
       const state = document.createElement("div");state.className = "state";const closed = typeof note.closedUtc === "string" ? Date.parse(note.closedUtc) : NaN;
-      state.textContent = note.visible ? "Geöffnet" : "Geschlossen" + (Number.isFinite(closed) ? " · " + new Intl.DateTimeFormat("de-DE", { day: "numeric", month: "numeric", year: "numeric", hour: "2-digit", minute: "2-digit" }).format(new Date(closed)) + " Uhr" : "");
+      state.textContent = note.visible ? (note.displayed === false ? "Wartet auf Fenster" : "Geöffnet") : "Geschlossen" + (Number.isFinite(closed) ? " · " + new Intl.DateTimeFormat("de-DE", { day: "numeric", month: "numeric", year: "numeric", hour: "2-digit", minute: "2-digit" }).format(new Date(closed)) + " Uhr" : "");
       const preview = document.createElement("div");preview.className = "preview";preview.textContent = note.preview || "Leere Haftnotiz";
       const actions = document.createElement("div");actions.className = "actions";
       const open = document.createElement("button");open.type = "button";open.textContent = "Öffnen";open.onclick = async () => { try { await request("/sticky/open", { id: note.id }); } catch (e) { status(e); } };
       const remove = document.createElement("button");remove.type = "button";remove.textContent = "Dauerhaft löschen";remove.onclick = () => { deleteId = note.id;(document.getElementById("confirm") as HTMLDialogElement).showModal(); };
-      actions.append(open, remove);card.append(title, state, preview, actions);fragment.appendChild(card);
+      const settings = document.createElement("button");settings.type = "button";settings.textContent = "Einstellungen";
+      settings.onclick = () => { void manageStickyPolicy(request, note.id, () => { previous = "";void refresh(); }).catch(error => status(error)); };
+      actions.append(open, settings, remove);card.append(title, state);
+      const reminderTime = Date.parse(note.policy?.reminderUtc || '');
+      if (Number.isFinite(reminderTime)) {
+        const due = reminderTime <= Date.now(), reminder = document.createElement('div');reminder.className = 'reminder' + (due ? ' due' : '');
+        reminder.textContent = '◷ Erinnerung · ' + new Intl.DateTimeFormat('de-DE', { day: 'numeric', month: 'numeric', year: 'numeric', hour: '2-digit', minute: '2-digit' }).format(new Date(reminderTime)) + ' Uhr' + (due ? ' · fällig' : '');
+        card.append(reminder);
+      }
+      card.append(preview, actions);fragment.appendChild(card);
     }
     document.getElementById("notes")!.replaceChildren(fragment);
   } catch (error) { status(error); } finally { busy = false; }

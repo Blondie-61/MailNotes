@@ -15,9 +15,23 @@ export class NoteEditorClient {
   }) {}
   initialize() {
     const button = document.getElementById("btn-note-editor");
-    button?.addEventListener("click", event => { void this.toggle(event.ctrlKey && this.stickySupported); });
+    // macOS may deliver both click and contextmenu for one Control-click.
+    // Keep the gesture claimed even after the asynchronous copy has finished.
+    let desktopActivation: "click" | "contextmenu" | null = null;
+    const beginGesture = () => { desktopActivation = null; };
+    button?.addEventListener("pointerdown", beginGesture);
+    button?.addEventListener("mousedown", beginGesture);
+    button?.addEventListener("keydown", beginGesture);
+    const copyFromGesture = (kind: "click" | "contextmenu") => {
+      if (desktopActivation && desktopActivation !== kind) return;
+      desktopActivation = kind;void this.toggle(true);
+    };
+    button?.addEventListener("click", event => {
+      if (event.ctrlKey && this.stickySupported) copyFromGesture("click");
+      else void this.toggle();
+    });
     button?.addEventListener("contextmenu", event => {
-      if (!event.ctrlKey || !this.stickySupported) return;event.preventDefault();void this.toggle(true);
+      if (!event.ctrlKey || !this.stickySupported) return;event.preventDefault();copyFromGesture("contextmenu");
     });
     this.timer = window.setInterval(() => { void this.poll(); }, 600);
     this.paint();

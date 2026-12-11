@@ -20,6 +20,23 @@ client.setStickySupported(true);const oldLeft=left,oldTransfer=transferred;
 await client.toggle(true);assert.equal(requests.length,1);assert(requests[0][0].endsWith('/sticky/create-direct'));assert.equal(requests[0][1].headers['X-MailNotes-Sticky'],'1');assert.equal(new URLSearchParams(requests[0][1].body).get('color'),'white');assert.equal(left,oldLeft);assert.equal(transferred,oldTransfer);assert(!external);assert(!opening);assert(notices.at(-1).includes('Haftnotiz'));
 client.observe('A',true);requests=[];await client.toggle(true);assert.equal(requests.length,0,'never copy stale source while large editor owns note');assert(notices.at(-1).includes('zuerst schließen'));client.observe('A',false);
 let cancelledMenu=false;await button.listeners.contextmenu({ctrlKey:true,preventDefault:()=>cancelledMenu=true});await new Promise(r=>setTimeout(r,0));assert(cancelledMenu);assert(requests.some(r=>r[0].endsWith('/sticky/create-direct')));
+// A fast response must not allow the second event of the same macOS gesture
+// to create another independent desktop copy. Exercise both browser orders.
+const settle=()=>new Promise(r=>setTimeout(r,0));
+for(const order of [['click','contextmenu'],['contextmenu','click']]){
+  requests=[];button.listeners.pointerdown({});button.listeners.mousedown({});
+  button.listeners[order[0]]({ctrlKey:true,preventDefault(){}});await settle();
+  assert.equal(opening,false,'first copy has already completed');
+  button.listeners[order[1]]({ctrlKey:true,preventDefault(){}});await settle();
+  assert.equal(requests.filter(r=>r[0].endsWith('/sticky/create-direct')).length,1,'one Control-click must create exactly one desktop copy: '+order.join('/'));
+  button.listeners.pointerdown({});button.listeners.mousedown({});
+  button.listeners[order[0]]({ctrlKey:true,preventDefault(){}});await settle();
+  assert.equal(requests.filter(r=>r[0].endsWith('/sticky/create-direct')).length,2,'a fresh physical gesture must still create a new copy');
+}
+requests=[];button.listeners.keydown({key:'Enter'});button.listeners.click({ctrlKey:false});await settle();
+assert(requests.some(r=>r[0].endsWith('/editor/open')),'ordinary click must still open the large editor');
+client.token='';client.mailId='';client.paint();
+console.log('PASS Control-click desktop copy: both click/contextmenu orders deduplicated after fast response, next gesture preserved');
 requests=[];client.options.prepare=async()=>false;await client.toggle(true);assert.equal(requests.length,0,'failed save prevents direct copy');
 client.options.prepare=()=>new Promise(r=>release=r);context={key:'A',mailNotesId:'A'};const copying=client.toggle(true);context={key:'B',mailNotesId:'B'};release(true);await copying;assert.equal(requests.length,0,'mail switch cannot copy a different note');
 console.log('PASS source editor handoff: flush/history, dirty transfer, current-note readonly, other-note editing, close/reload and mail-switch race');
