@@ -1,0 +1,36 @@
+.sticky-policy-dialog { box-sizing: border-box; width: min(390px, calc(100vw - 24px)); max-height: calc(100vh - 24px); overflow: auto; padding: 18px; border: 1px solid #d5d5da; border-radius: 12px; color: #25262a; background: #fff; font: 13px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
+.sticky-policy-dialog::backdrop { background: #0003; }
+.sticky-policy-dialog h3 { margin: 0 0 14px; font-size: 19px; }
+.sticky-policy-field { display: flex; flex-direction: column; gap: 5px; margin: 0 0 12px; }
+.sticky-policy-field:has(input[type=checkbox]) { flex-direction: row-reverse; justify-content: flex-end; align-items: center; }
+.sticky-policy-dialog input:not([type=checkbox]), .sticky-policy-dialog select { box-sizing: border-box; width: 100%; padding: 7px; border: 1px solid #c9c9cf; border-radius: 6px; font: inherit; background: white; color: inherit; }
+.sticky-policy-dialog p { margin: 8px 0; font-size: 11px; color: #777a80; }
+.sticky-policy-dialog button { padding: 6px 10px; border: 1px solid #cfcfd5; border-radius: 6px; background: #f5f5f7; color: inherit; font: inherit; cursor: pointer; }
+.sticky-policy-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 7px; margin-top: 15px; }
+.sticky-snooze-presets { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
+.sticky-policy-error { color: #a63e3e; font-size: 11px; margin-top: 8px; }
+
+.sticky-window-dialog { width: calc(100vw - 24px); height: calc(100vh - 24px); max-width: none; }
+.sticky-window-check { display: flex; align-items: center; gap: 7px; margin: 10px 0; }
+.sticky-window-tools { display: flex; gap: 7px; margin-top: 12px; }
+.sticky-window-tools input { min-width: 0; flex: 1; }
+.sticky-window-tools button { flex-shrink: 0; }
+.sticky-window-status { margin: 8px 0; color: #777a80; font-size: 11px; }
+.sticky-window-list { min-height: 90px; overflow: auto; border: 1px solid #e1e1e6; border-radius: 8px; }
+.sticky-window-group + .sticky-window-group { border-top: 1px solid #e1e1e6; }
+.sticky-window-group-title { background: #f5f5f7; padding: 8px 10px; }
+.sticky-window-group-title label { display: flex; align-items: center; gap: 7px; cursor: pointer; }
+.sticky-window-item { display: flex; align-items: flex-start; gap: 8px; padding: 8px 11px 8px 24px; cursor: pointer; }
+.sticky-window-item:hover { background: #f5f8fc; }
+.sticky-window-item input { flex-shrink: 0; margin-top: 3px; }
+.sticky-window-description { display: flex; flex-direction: column; min-width: 0; }
+.sticky-window-name { overflow-wrap: anywhere; }
+.sticky-window-description small { color: #777a80; font-size: 10px; overflow-wrap: anywhere; }
+.sticky-window-description .sticky-window-unavailable { color: #9a7b42; }
+.sticky-window-empty { padding: 12px; }
+
+.sticky-window-dialog[open] { display: flex; flex-direction: column; overflow: hidden; }
+.sticky-window-dialog h3, .sticky-window-dialog .sticky-policy-actions, .sticky-window-dialog .sticky-policy-error { flex-shrink: 0; }
+.sticky-window-body { display: flex; flex: 1; flex-direction: column; min-height: 0; overflow: auto; }
+.sticky-window-body > :not(.sticky-window-list) { flex-shrink: 0; }
+.sticky-window-body .sticky-window-list { flex: 1 1 90px; max-height: none; }

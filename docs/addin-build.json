@@ -2,32 +2,40 @@
   "version": 1,
   "files": [
     {
-      "path": "77e16ec9bbed1fddd1ac.css",
-      "sha256": "925dbf7690d4e3ef36bfe664c0ed68746a630f2b22ee29d7d3ae5340537460a8"
-    },
-    {
       "path": "assets/icon-128.png",
-      "sha256": "4af9ae942fd0df90691e3c7475bf0417be98e49571ac54d8f6170fa3fd3773f6"
+      "sha256": "f6136a5db3669efdef1a8f5044fd4b68be7f5b47b48df388b453b3d650c91feb"
     },
     {
       "path": "assets/icon-16.png",
-      "sha256": "e0a7a7bb42a4e9ba3f191c8f8b455c1ea22f3faba65c9862f45dd3523145afb4"
+      "sha256": "b13975e326555f43ace8230ed446cc1f77ddab1ce088c47757fa49bd1b36ce3b"
     },
     {
       "path": "assets/icon-32.png",
-      "sha256": "e0d29be99f434d5c9ef20ca63e4405b022baa32e0a903f525f5f9df315fc113e"
+      "sha256": "b604e58dbd0f7af381554f5fbbde3a1aa7f76f849fb017e7b6cda5bed4f72b1b"
     },
     {
       "path": "assets/icon-64.png",
-      "sha256": "c1bad356e1d7bef383293eeb689f4bff505cb2ca2aa8169e1b4d08a2cf3ce87e"
+      "sha256": "c60b3caa741cd56a51ac22c1f84704ef2860c7fd573d025dc2e792d61c609848"
     },
     {
       "path": "assets/icon-80.png",
-      "sha256": "1aa979dc78dddb42a9dff8446566f70831ce1d06152d1fee87c63fd0e8695c81"
+      "sha256": "d8adb45f98f2cd06aae695b903db6b4bfb73c2c72c88246ec255843e2e46a043"
+    },
+    {
+      "path": "assets/logo-color.png",
+      "sha256": "b1d96bebd97cffb68366177e91ba57600d89b9bfabedeb9229ac6b4f1ccfacca"
     },
     {
       "path": "assets/logo-filled.png",
       "sha256": "f9858ffa0af9082454c10cfe675e42fb04751656c8f9318c81e57add529597a2"
+    },
+    {
+      "path": "assets/logo-monochrome.png",
+      "sha256": "c78a578f16d488e3a9d8c675fcf27173daa1b9754db0fbd0f36df2b42b1f55c6"
+    },
+    {
+      "path": "cb760e22491f0d58359d.css",
+      "sha256": "0d1c2851e85ae06223f1fd5371b2f04022763599f32b61dd2107f1ad85d6b472"
     },
     {
       "path": "commands.html",
@@ -38,21 +46,37 @@
       "sha256": "77ddd9f3bdd27b97747c50b66594b1ac3d1091aed43ae29363015ec6fcd33b9f"
     },
     {
+      "path": "editor.html",
+      "sha256": "9937c39e7b3eebb230edf3e495e088e08170e7b2fd7babbd4f98d9aff0cf7390"
+    },
+    {
+      "path": "f6a36ba9ec8e392bb67b.css",
+      "sha256": "f7f9b063e269ef076cb05d2c9ca90f935b1b0a3c26eca503aaa3faac8963fbe3"
+    },
+    {
       "path": "manifest.xml",
-      "sha256": "64010d70739ecc53865beb181a330740f0da6696ae4059ca2d1237c08d969df9"
+      "sha256": "2289028d1567c9b198253b6220a7074abc796d68a581ecb134eaf5264d27e2b8"
     },
     {
       "path": "polyfill.js",
       "sha256": "426fa4423e376d9b2f4ec00b5dca71b60af7d0639310dcf0b816a461218619c9"
     },
     {
+      "path": "sticky-manager.html",
+      "sha256": "6fb6d5f0623aa26f8083b377e58f3879b482ec914849eed8fc3310b866693491"
+    },
+    {
+      "path": "sticky-manager.js",
+      "sha256": "cdbd92cb57326a3e8f64bcee3642fcb6ca7ce45e031ad9cbb17ff8f604f906be"
+    },
+    {
       "path": "taskpane.html",
-      "sha256": "7a097cb4bd8285a10a72eb45990f73836a1b079e3fe38f30302a062abc828420"
+      "sha256": "9944fd005c277f3cd6276dafd93f5df141b3f5f72b20c5cd64b98026856d5951"
     },
     {
       "path": "taskpane.js",
-      "sha256": "d3c3918ef322b7a1e3119a908a18265ccade6748518f7d2e8e1c832dde7cf2f3"
+      "sha256": "4d17d54acc5c3cee62774e2c54cc610e8a7b94894b547d9c51c923f636c0b1c6"
     }
   ],
-  "buildId": "93a069a94c0806c5cb42bf4bc7af48181bbe3c299d1afe32a75b8e3d240eeea0"
+  "buildId": "04e3e4119b48113f28b974278e80c6b9f9f0eb88cb57985b886c8e4db5db4697"
 }
