@@ -1,5 +1,6 @@
+import { uiText, uiLocale } from "../i18n";
 import { initializeStickyNotes, setStickySupported, setupStickyEditor, refreshStickyState } from "./stickyNotes";
-import { nativeStickyId, nativeEditorMode, nativeEditorToken, nativeEditorInitialState, nativeEditorRequest } from "./nativeEditorBridge";
+import { nativeStickyId, nativeEditorMode, nativeEditorToken, nativeEditorInitialState, nativeEditorRequest, setNativeEditorFeedback } from "./nativeEditorBridge";
 import { NoteEditorClient } from "./noteEditorClient";
 import { NoteAutoLockClient } from "./noteAutoLock";
 import { NoteLockClient } from "./noteLock";
@@ -61,7 +62,7 @@ const noteEditor = new NoteEditorClient({
   openMailLink: url => openMailNotesLink(url),
   beforeOpen: () => noteHistory.leave(), hasChanges: () => noteAutoLock.hasPendingEdit(), transferred: () => noteAutoLock.open(),
   external: (active, opening) => { noteLock.externalEditing = active;noteLock.editorOpening = opening;noteLock.paint(); },
-  reload: () => loadNote(), notice: message => setAutosaveStatus(message)
+  reload: () => loadNote(), notice: setAutosaveStatus
 });
 let autoLockSaveRequested = false;
 let autosaveStatusClearTimer: number | undefined;
@@ -259,7 +260,7 @@ async function fetchAgentWithStartupRetry(
 
   throw lastError instanceof Error
     ? lastError
-    : new Error("MailNotes Agent ist nicht erreichbar.");
+    : new Error(uiText("outlook.mailnotes-agent-ist-nicht-erreichbar"));
 }
 
 function fileLog(event: string, data?: unknown, diagnosticEvent = false): void {
@@ -500,9 +501,9 @@ function setShlStatus(
   element.className = "shl-status " + state;
 
   if (state === "repaired") {
-    element.textContent = "🟢 " + currentMailLinkMode() + " aktiv · Mail aktualisiert";
+    element.textContent = "🟢 " + currentMailLinkMode() + uiText("outlook.aktiv-mail-aktualisiert");
     element.title =
-      "Die technische Outlook-ID der verschobenen Mail wurde aktualisiert. Links und Backlinks sind wieder gültig.";
+      uiText("outlook.die-technische-outlook-id-der-verschobenen-mail");
 
     shlStatusResetTimer = window.setTimeout(() => {
       setShlStatus(repairQueueCount > 0 ? "pending" : "active");
@@ -513,25 +514,25 @@ function setShlStatus(
 
   if (state === "pending") {
     element.textContent = repairQueueCount === 1
-      ? "🟡 " + currentMailLinkMode() + " aktiv · 1 Reparatur offen"
-      : "🟡 " + currentMailLinkMode() + " aktiv · " + repairQueueCount + " Reparaturen offen";
+      ? "🟡 " + currentMailLinkMode() + uiText("outlook.aktiv-1-reparatur-offen")
+      : "🟡 " + currentMailLinkMode() + " aktiv · " + repairQueueCount + uiText("outlook.reparaturen-offen");
     element.title = repairQueueCount === 1
-      ? "Eine Mail-Zuordnung muss repariert werden. Klicken Sie auf den gelben Hinweis, sobald Sie die Reparatur fortsetzen möchten."
-      : repairQueueCount + " Mail-Zuordnungen müssen repariert werden.";
+      ? uiText("outlook.eine-mail-zuordnung-muss-repariert-werden-klicken")
+      : repairQueueCount + uiText("outlook.mail-zuordnungen-mussen-repariert-werden");
     return;
   }
 
   if (state === "error") {
-    element.textContent = "🟠 " + currentMailLinkMode() + " gestört";
+    element.textContent = "🟠 " + currentMailLinkMode() + uiText("outlook.gestort");
     element.title =
-      "Die automatische Aktualisierung konnte den MailNotesAgent nicht erreichen.";
+      uiText("outlook.die-automatische-aktualisierung-konnte-den-mailnotesagent-nicht");
     return;
   }
 
-  element.textContent = "🟢 " + currentMailLinkMode() + " aktiv";
+  element.textContent = uiText("outlook.active-mail-link-mode", { mode: currentMailLinkMode() });
   element.title = currentGmlActive
-    ? "Für diese Mail ist GML verfügbar. Die SRL bleibt parallel erhalten und kann aus der GML aktualisiert werden."
-    : "Für diese Mail ist SRL aktiv. GML ist für diese Mail oder dieses Konto derzeit nicht verfügbar.";
+    ? uiText("outlook.fur-diese-mail-ist-gml-verfugbar-die")
+    : uiText("outlook.fur-diese-mail-ist-srl-aktiv-gml");
 }
 
 function clearCurrentMailDisplay() {
@@ -674,7 +675,7 @@ function saveRoamingSettings(): Promise<void> {
       if (result.status === Office.AsyncResultStatus.Succeeded) {
         resolve();
       } else {
-        reject(new Error(result.error?.message || "Einstellungen konnten nicht gespeichert werden."));
+        reject(new Error(result.error?.message || uiText("outlook.einstellungen-konnten-nicht-gespeichert-werden")));
       }
     });
   });
@@ -705,7 +706,7 @@ function setupCategorySettings(): void {
   color.disabled = !supported || !enabled.checked;
 
   if (!supported) {
-    setCategoryStatus("Outlook-Kategorien werden von dieser Umgebung nicht unterstützt.");
+    setCategoryStatus(uiText("outlook.outlook-kategorien-werden-von-dieser-umgebung-nicht"));
     return;
   }
 
@@ -735,7 +736,7 @@ function setupCategorySettings(): void {
     Office.context.roamingSettings.set(CATEGORY_SETTING_NAME, mailNotesCategorySettings.name);
     Office.context.roamingSettings.set(CATEGORY_SETTING_COLOR, mailNotesCategorySettings.color);
 
-    setCategoryStatus("Speichert …");
+    setCategoryStatus(uiText("outlook.speichert"));
 
     try {
       await saveRoamingSettings();
@@ -795,7 +796,7 @@ function officeAsyncToPromise<T>(
       if (result.status === Office.AsyncResultStatus.Succeeded) {
         resolve(result.value);
       } else {
-        reject(new Error(result.error?.message || "Outlook-Kategorie konnte nicht aktualisiert werden."));
+        reject(new Error(result.error?.message || uiText("outlook.outlook-kategorie-konnte-nicht-aktualisiert-werden")));
       }
     });
   });
@@ -931,7 +932,7 @@ async function synchronizeMailNotesCategoryForCurrentItem(previousCategoryName: 
     const message = error instanceof Error ? error.message : String(error);
     log("Kategorie konnte nicht synchronisiert werden:", message);
     fileLog("category sync error", { message });
-    setCategoryStatus("Kategorie: " + message);
+    setCategoryStatus(uiText("outlook.category-error", { detail: message }));
   } finally {
     categorySyncInProgress = false;
   }
@@ -976,7 +977,7 @@ type NoteColorSpan = { start: number; openEnd: number; closeStart: number; end: 
 // Zitate und Code begrenzen ihn; deren Steuerzeichen bleiben ausserhalb
 // einer Textformatierung. Vorschau und Editor verwenden dieselben Grenzen.
 function noteMarkdownStructuralPrefix(line: string): number {
-  return line.match(/^([ \t]{0,3}(?:(?:[-+*]|\d+[.)])[ \t]+(?:\[[ xX]\](?:[ \t]+|$))?|#{1,3} |>[ \t]?))/)?.[1].length || 0;
+  return line.match(/^((?:[ \t]*(?:[-+*]|\d+[.)])[ \t]+(?:\[[ xX]\](?:[ \t]+|$))?|[ \t]{0,3}(?:#{1,3} |>[ \t]?)))/)?.[1].length || 0;
 }
 
 function noteFormatRanges(source: string, start = 0, end = source.length): { start: number; end: number }[] {
@@ -1380,6 +1381,11 @@ function setupNoteMarkdownViewEvents(editor: HTMLElement, markdownView: HTMLElem
     if (checkbox.dataset.taskOffset === undefined) toggleNotePreviewCheckbox(checkbox);
   });
   markdownView.addEventListener("keydown", (event) => {
+    if (nativeEditorMode && event.target === markdownView && !event.isComposing &&
+        event.ctrlKey !== event.metaKey && !event.altKey && !event.shiftKey && event.key.toLowerCase() === "v") {
+      showNoteMarkdownEditor();
+      return;
+    }
     const checkbox = event.target instanceof HTMLElement
       ? event.target.closest<HTMLElement>(".note-markdown-task-checkbox") : null;
     if (!checkbox || ![" ", "Enter"].includes(event.key)) return;
@@ -1399,8 +1405,8 @@ function createNoteTaskCheckbox(checked: boolean, sourceOffset: number, readOnly
   box.dataset.noteSequence = String(itemChangeSequence);
   box.setAttribute("role", "checkbox");
   box.setAttribute("aria-checked", String(checked));
-  box.setAttribute("aria-label", checked ? "Aufgabe wieder öffnen" : "Aufgabe abhaken");
-  if (readOnly) { box.setAttribute("aria-disabled", "true");box.setAttribute("aria-label", checked ? "Aufgabe erledigt" : "Aufgabe offen"); }
+  box.setAttribute("aria-label", checked ? uiText("outlook.aufgabe-wieder-offnen") : uiText("outlook.aufgabe-abhaken"));
+  if (readOnly) { box.setAttribute("aria-disabled", "true");box.setAttribute("aria-label", checked ? uiText("outlook.aufgabe-erledigt") : uiText("outlook.aufgabe-offen")); }
   else box.tabIndex = 0;
   return box;
 }
@@ -1440,7 +1446,7 @@ function renderNoteMarkdownView(source = getEditorText("note-content")): void {
 
 function renderNoteMarkdownInto(view: HTMLElement, source: string, options: NoteMarkdownRenderOptions = {}): void {
   if (!source) {
-    view.textContent = "Für diese E-Mail existiert noch keine Notiz.";
+    view.textContent = uiText("outlook.fur-diese-e-mail-existiert-noch-keine");
     view.classList.add("note-markdown-empty");
     return;
   }
@@ -1495,17 +1501,21 @@ function renderNoteMarkdownInto(view: HTMLElement, source: string, options: Note
     }
     const row = document.createElement("div");
     row.className = "note-markdown-line";
-    const task = line.match(/^([ \t]{0,3}(?:[-+*]|\d+[.)])[ \t]+)\[([ xX])\](?:[ \t]+(.*)|$)/);
+    const task = line.match(/^([ \t]*(?:[-+*]|\d+[.)])[ \t]+)\[([ xX])\](?:[ \t]+(.*)|$)/);
     const heading = line.match(/^[ \t]{0,3}(#{1,3}) (.+)$/);
     const quote = line.match(/^[ \t]{0,3}> ?(.*)$/);
-    const unordered = line.match(/^[ \t]{0,3}[-+*] (.+)$/);
-    const ordered = line.match(/^[ \t]{0,3}(\d+)[.)] (.+)$/);
+    const unordered = line.match(/^[ \t]*[-+*] (.+)$/);
+    const ordered = line.match(/^[ \t]*(\d+)[.)] (.+)$/);
     const rule = /^\s*(?:---|___|\*\*\*)\s*$/.test(line);
     if (line.trim() && !task && !heading && !quote && !unordered && !ordered && !rule) {
       paragraphLines.push(line);
       continue;
     }
     appendParagraph();
+    if (task || unordered || ordered) {
+      const indent = line.match(/^[ \t]*/)?.[0] || "";
+      if (indent) row.style.marginInlineStart = (indent.replace(/\t/g, "  ").length * 0.75) + "em";
+    }
     if (task) {
       row.classList.add("note-markdown-task");
       row.appendChild(createNoteTaskCheckbox(task[2] !== " ", lineOffset + task[1].length + 1, options.readOnly));
@@ -1897,16 +1907,16 @@ function openNoteMarkdownLinkDialog(editor: HTMLElement): void {
   panel.className = "note-md-link-panel";
   panel.setAttribute("role", "dialog");
   panel.setAttribute("aria-modal", "true");
-  panel.setAttribute("aria-label", "Link einfügen");
+  panel.setAttribute("aria-label", uiText("outlook.link-einfugen"));
   const heading = document.createElement("div");
   heading.className = "note-md-link-title";
-  heading.textContent = "Link einfügen";
+  heading.textContent = uiText("outlook.link-einfugen");
   const label = document.createElement("label");
-  label.textContent = "Adresse (https://, http:// oder mailto:)";
+  label.textContent = uiText("outlook.adresse-https-http-oder-mailto");
   const input = document.createElement("input");
   input.type = "url";
   input.placeholder = "https://";
-  input.setAttribute("aria-label", "Linkadresse");
+  input.setAttribute("aria-label", uiText("outlook.linkadresse"));
   const error = document.createElement("div");
   error.className = "note-md-link-error";
   error.setAttribute("role", "alert");
@@ -1914,10 +1924,10 @@ function openNoteMarkdownLinkDialog(editor: HTMLElement): void {
   actions.className = "note-md-link-actions";
   const cancel = document.createElement("button");
   cancel.type = "button";
-  cancel.textContent = "Abbrechen";
+  cancel.textContent = uiText("outlook.abbrechen");
   const confirm = document.createElement("button");
   confirm.type = "button";
-  confirm.textContent = "Einfügen";
+  confirm.textContent = uiText("outlook.einfugen");
   const close = (): void => {
     backdrop.remove();
     noteMarkdownLinkDialogOpen = false;
@@ -1935,13 +1945,13 @@ function openNoteMarkdownLinkDialog(editor: HTMLElement): void {
   confirm.addEventListener("click", () => {
     const href = mnSafeNoteLinkUrl(input.value.trim());
     if (!href || /[()\s]/.test(input.value.trim())) {
-      error.textContent = "Bitte eine gültige URL ohne Leerzeichen oder Klammern eingeben.";
+      error.textContent = uiText("outlook.bitte-eine-gultige-url-ohne-leerzeichen-oder");
       input.focus();
       return;
     }
     // Vor einer Änderung prüfen, ob die Auswahl noch im Editor existiert.
     if (!editor.contains(savedRange.commonAncestorContainer) || savedRange.toString() !== chosen) {
-      error.textContent = "Die Textauswahl hat sich geändert. Bitte erneut markieren.";
+      error.textContent = uiText("outlook.die-textauswahl-hat-sich-geandert-bitte-erneut");
       return;
     }
     const replacement = `[${chosen}](${href})`;
@@ -1967,6 +1977,137 @@ function openNoteMarkdownLinkDialog(editor: HTMLElement): void {
   input.focus();
 }
 
+function renumberNoteLists(editor: HTMLElement, insertion?: { source: string; caret: number }): void {
+  const source = insertion?.source ?? getEditorText("note-content");
+  const selection = insertion ? { start: insertion.caret, end: insertion.caret } : getNoteEditorSelection(editor);
+  const counters = new Map<number, number>();
+  const edits: { start: number; end: number; number: string }[] = [];
+  if (!selection) return;
+  let inCode = false, offset = 0, runStart = -1;
+  let runEdits: typeof edits = [];
+  const finishRun = (end: number) => {
+    if (runStart >= 0 && selection.start >= runStart && selection.start <= end) {
+      runEdits.forEach(edit => edits.push(edit));
+    }
+    runStart = -1;
+    runEdits = [];
+    counters.clear();
+  };
+  for (const line of source.split("\n")) {
+    const start = offset;
+    offset += line.length + 1;
+    if (/^```[a-zA-Z0-9_+-]*\s*$/.test(line) || line.trim() === "/code") {
+      inCode = !inCode;
+      finishRun(start);
+    }
+    if (inCode || !line.trim()) continue;
+    const match = line.match(/^([ \t]*)(\d+)[.)][ \t]+/);
+    if (!match) {
+      finishRun(start);
+      continue;
+    }
+    if (runStart < 0) runStart = start;
+    const depth = match[1].replace(/\t/g, "  ").length;
+    counters.forEach((_number, indent) => { if (indent > depth) counters.delete(indent); });
+    const number = (counters.get(depth) || 0) + 1;
+    counters.set(depth, number);
+    if (String(number) !== match[2]) {
+      runEdits.push({ start: start + match[1].length, end: start + match[1].length + match[2].length, number: String(number) });
+    }
+  }
+  finishRun(source.length);
+  if (!edits.length && !insertion) return;
+
+  const mapOffset = (position: number) => {
+    let delta = 0;
+    for (const edit of edits) {
+      if (position <= edit.start) break;
+      if (position < edit.end) return edit.start + delta + Math.min(position - edit.start, edit.number.length);
+      delta += edit.number.length - (edit.end - edit.start);
+    }
+    return position + delta;
+  };
+  let next = 0, replacement = "";
+  for (const edit of edits) {
+    replacement += source.slice(next, edit.start) + edit.number;
+    next = edit.end;
+  }
+  renderNotePersonHighlights(editor, undefined, replacement + source.slice(next));
+  setNoteToolSelection(editor, mapOffset(selection.start), mapOffset(selection.end));
+}
+
+function handleNoteListKey(editor: HTMLElement, event: KeyboardEvent): boolean {
+  if (event.defaultPrevented || event.isComposing || event.altKey || event.metaKey || event.ctrlKey ||
+      noteLock.readOnly || !noteMarkdownEditing || autosaveSuppressed) return false;
+  if (event.key !== "Tab" && (event.key !== "Enter" || event.shiftKey)) return false;
+  const selection = getNoteEditorSelection(editor);
+  if (!selection) return false;
+  const source = getEditorText("note-content");
+  const start = selection.start === 0 ? 0 : source.lastIndexOf("\n", selection.start - 1) + 1;
+  const next = source.indexOf("\n", start);
+  const end = next < 0 ? source.length : next;
+  const line = source.slice(start, end);
+  let inCode = false;
+  for (const before of source.slice(0, start).split("\n")) {
+    if (/^```[a-zA-Z0-9_+-]*\s*$/.test(before) || before.trim() === "/code") inCode = !inCode;
+  }
+  if (inCode || /^```/.test(line) || line.trim() === "/code") return false;
+  const list = line.match(/^([ \t]*)([-+*]|(\d+)([.)]))[ \t]+(\[[ xX]\](?:[ \t]+|$))?/);
+
+  if (event.key === "Tab") {
+    if (!list) return false;
+    const indent = list[1];
+    const remove = event.shiftKey ? (indent.startsWith("\t") ? 1 : Math.min(2, indent.match(/^ */)?.[0].length || 0)) : 0;
+    event.preventDefault();
+    if (event.shiftKey && !remove) return true;
+    const added = event.shiftKey ? "" : "  ";
+    renderNotePersonHighlights(editor, undefined, source.slice(0, start) + added + source.slice(start + remove));
+    setNoteToolSelection(editor, Math.max(start, selection.start + added.length - remove),
+      Math.max(start, selection.end + added.length - remove));
+    scheduleAutosave();
+    return true;
+  }
+
+  event.preventDefault();
+  if (list && !line.slice(list[0].length).trim() && selection.start === selection.end) {
+    renderNotePersonHighlights(editor, undefined, source.slice(0, start) + source.slice(end));
+    setNoteToolSelection(editor, start);
+    if (list[3]) renumberNoteLists(editor);
+    scheduleAutosave();
+    return true;
+  }
+  let insertion = "\n\n";
+  if (list && selection.start >= start + list[0].length && selection.end <= end) {
+    const marker = list[3] ? String(Number(list[3]) + 1) + list[4] : list[2];
+    insertion = "\n" + list[1] + marker + " " + (list[5] ? "[ ] " : "");
+  }
+  if (list?.[3] && insertion !== "\n\n" && end !== source.length) {
+    renumberNoteLists(editor, {
+      source: source.slice(0, selection.start) + insertion + source.slice(selection.end),
+      caret: selection.start + insertion.length,
+    });
+    scheduleAutosave();
+    return true;
+  }
+  let inserted: boolean;
+  if (insertion === "\n\n") {
+    const separator = document.queryCommandValue("defaultParagraphSeparator") || "div";
+    try {
+      inserted = document.execCommand("defaultParagraphSeparator", false, "p") && document.execCommand("insertParagraph");
+    } finally {
+      document.execCommand("defaultParagraphSeparator", false, separator);
+    }
+  } else {
+    inserted = document.execCommand("insertText", false, insertion);
+  }
+  if (!inserted) {
+    renderNotePersonHighlights(editor, undefined, source.slice(0, selection.start) + insertion + source.slice(selection.end));
+    setNoteToolSelection(editor, selection.start + insertion.length);
+  }
+  scheduleAutosave();
+  return true;
+}
+
 // Listen verwenden die volle Auswahl; die anderen Blockwerkzeuge arbeiten
 // weiterhin konservativ auf einer einzelnen Textzeile.
 function applyNoteListStyle(kind: "ul" | "ol" | "open" | "done"): void {
@@ -1987,16 +2128,16 @@ function applyNoteListStyle(kind: "ul" | "ol" | "open" | "done"): void {
     if (fence) inCode = !inCode;
     const rule = /^\s*(?:---|___|\*\*\*)\s*$/.test(text);
     const selected = start >= from && start <= to && !inCode && !fence && !rule && Boolean(text.trim() || from === to);
-    const list = text.match(/^([ \t]{0,3})([-+*]|\d+[.)])[ \t]+(?:\[([ xX])\](?:[ \t]+|$))?/);
+    const list = text.match(/^([ \t]*)([-+*]|\d+[.)])[ \t]+(?:\[([ xX])\](?:[ \t]+|$))?/);
     const legacy = text.match(/^([ \t]{0,3})[□☑][ \t]*/);
-    const indent = text.match(/^[ \t]{0,3}/)?.[0] || "";
+    const indent = list?.[1] ?? text.match(/^[ \t]{0,3}/)?.[0] ?? "";
     const prefix = list?.[0].length ?? legacy?.[0].length ?? noteMarkdownStructuralPrefix(text);
     const type = list ? list[3] !== undefined ? "task" : /^\d/.test(list[2]) ? "ol" : "ul"
       : legacy ? "legacy" : prefix > indent.length ? "block" : "paragraph";
     const previous = rows[rows.length - 1];
-    // Nur sichtbare, explizite Listenmarker und Absatzgrenzen beginnen einen
-    // neuen Eintrag. Unmarkierter Fliesstext gehoert zum bisherigen Absatz.
-    if (selected && type === "paragraph" && previous?.selected && previous.kind !== "block" && previous.end + 1 === start) {
+    // Numbering also counts explicit line breaks saved by older editors.
+    // Other list tools still group unmarked continuation lines by paragraph.
+    if (kind !== "ol" && selected && type === "paragraph" && previous?.selected && previous.kind !== "block" && previous.end + 1 === start) {
       previous.text += "\n" + text; previous.end = start + text.length;
     } else rows.push({ text, start, end: start + text.length, selected, kind: type,
       prefix: prefix || indent.length, indent });
@@ -2320,7 +2461,11 @@ function setupButtons() {
       }
     });
 
-    noteContent.oninput = () => mnPerfMeasure("input handler", () => {
+    noteContent.oninput = event => mnPerfMeasure("input handler", () => {
+      const input = event as InputEvent;
+      if (!input.isComposing && /^(delete|insertFromPaste)/.test(input.inputType || "")) {
+        renumberNoteLists(noteContent);
+      }
       mnAutocompleteDiag("input");
       // Im contenteditable sind innerText/DOM-Selection deutlich teurer als
       // textarea.value/selectionStart. Beides deshalb aus dem Tastatur-Hotpath
@@ -2344,7 +2489,7 @@ function setupButtons() {
       "keydown",
       (event) => {
         if (event.key === "Tab" &&
-            handleNoteAutocompleteKeyDown(noteContent, event)) {
+            (handleNoteAutocompleteKeyDown(noteContent, event) || handleNoteListKey(noteContent, event))) {
           event.stopImmediatePropagation();
         }
       },
@@ -2371,7 +2516,7 @@ function setupButtons() {
           return;
         }
       }
-      handleNoteAutocompleteKeyDown(noteContent, event);
+      if (!handleNoteAutocompleteKeyDown(noteContent, event)) handleNoteListKey(noteContent, event);
     };
     noteContent.addEventListener("focus", () => { mnAutocompleteDiag("focus"); warmNoteAutocomplete(); });
 
@@ -2605,7 +2750,7 @@ function updateFavoriteButton(): void {
   if (deleteButton) deleteButton.disabled = !currentNoteExists || noteLock.readOnly;
   button.classList.toggle("active", currentNoteIsFavorite);
   button.setAttribute("aria-pressed", currentNoteIsFavorite ? "true" : "false");
-  button.title = currentNoteIsFavorite ? "Favorit entfernen" : "Als Favorit markieren";
+  button.title = currentNoteIsFavorite ? uiText("outlook.favorit-entfernen") : uiText("outlook.als-favorit-markieren");
   button.setAttribute("aria-label", button.title);
 }
 
@@ -2637,10 +2782,10 @@ async function toggleCurrentNoteFavorite(): Promise<void> {
   }
 }
 
-const NOTE_DELETION_DESCRIPTION = "Die Notiz einschließlich Wiedervorlage, Erledigt-Status, Favorit, Bildern, Links und Tag-/Personen-Zuordnungen wird gelöscht. Verknüpfte Dateien bleiben erhalten.";
+const NOTE_DELETION_DESCRIPTION = uiText("outlook.die-notiz-einschliesslich-wiedervorlage-erledigt-status-favorit");
 
 function confirmNoteDeletion(
-  titleText = "Notiz wirklich löschen?",
+  titleText = uiText("outlook.notiz-wirklich-loschen"),
   bodyText = NOTE_DELETION_DESCRIPTION
 ): Promise<boolean> {
   const overlay = document.getElementById("note-delete-confirm");
@@ -2749,7 +2894,7 @@ async function deleteCurrentNote(): Promise<void> {
     await refreshAfterNoteDeletion();
   } catch (error) {
     console.error("Notiz konnte nicht gelöscht werden:", error);
-    window.alert("Die Notiz konnte nicht gelöscht werden.");
+    window.alert(uiText("outlook.die-notiz-konnte-nicht-geloscht-werden"));
     updateFavoriteButton();
   }
 }
@@ -2815,10 +2960,10 @@ async function initializeDiagnostics(): Promise<void> {
   const controls = document.createElement("div");
   const copy = document.createElement("button");
   copy.type = "button";
-  copy.textContent = "Protokoll kopieren";
+  copy.textContent = uiText("outlook.protokoll-kopieren");
   const clear = document.createElement("button");
   clear.type = "button";
-  clear.textContent = "Leeren";
+  clear.textContent = uiText("outlook.leeren");
   controls.append(copy, clear);
 
   const output = document.createElement("pre");
@@ -2831,11 +2976,11 @@ async function initializeDiagnostics(): Promise<void> {
     const value = mnAutocompleteDiagLines.join("\n");
     try {
       await navigator.clipboard.writeText(value);
-      copy.textContent = "Kopiert ✓";
-      window.setTimeout(() => { copy.textContent = "Protokoll kopieren"; }, 1200);
+      copy.textContent = uiText("outlook.copied");
+      window.setTimeout(() => { copy.textContent = uiText("outlook.protokoll-kopieren"); }, 1200);
     } catch {
       // Clipboard kann in Office-WebViews gesperrt sein: Text manuell auswählbar.
-      copy.textContent = "Bitte Text markieren und kopieren";
+      copy.textContent = uiText("outlook.bitte-text-markieren-und-kopieren");
     }
   });
   clear.addEventListener("click", () => {
@@ -3740,7 +3885,7 @@ function setActiveTags(tags: TagInfo[]): void {
     );
     if (label) label.textContent = "#" + activeTags.length;
   } else {
-    button?.setAttribute("title", "Tags auswählen");
+    button?.setAttribute("title", uiText("outlook.tags-auswahlen"));
     if (label) label.textContent = "#";
   }
 
@@ -3777,7 +3922,7 @@ async function toggleTagPanel(): Promise<void> {
 
   tagPanelOpen = true;
   panel.hidden = false;
-  panel.textContent = "Tags werden geladen …";
+  panel.textContent = uiText("outlook.tags-werden-geladen");
   button?.setAttribute("aria-expanded", "true");
 
   try {
@@ -3789,7 +3934,7 @@ async function toggleTagPanel(): Promise<void> {
     renderTagPanel(tags);
   } catch (error) {
     console.error("Tags konnten nicht geladen werden:", error);
-    panel.textContent = "Tags nicht verfügbar.";
+    panel.textContent = uiText("outlook.tags-nicht-verfugbar");
   }
 }
 
@@ -3802,7 +3947,7 @@ function renderTagPanel(tags: TagInfo[]): void {
   allButton.type = "button";
   allButton.className = "tag-filter-item" + (activeTags.length === 0 ? " active" : "");
   const allLabel = document.createElement("span");
-  allLabel.textContent = "Alle Tags";
+  allLabel.textContent = uiText("outlook.alle-tags");
   allButton.appendChild(allLabel);
   allButton.onclick = (event) => {
     event.stopPropagation();
@@ -3885,7 +4030,7 @@ async function refreshCurrentNoteTags(): Promise<void> {
       button.className = "note-tag";
       button.dataset.normalizedName = tag.normalizedName || tag.name;
       button.textContent = "#" + tag.name;
-      button.title = "Nach #" + tag.name + " filtern";
+      button.title = uiText("outlook.filter-by-tag", { tag: tag.name });
       button.onclick = (event) => {
         event.stopPropagation();
         toggleTagSelection(tag);
@@ -3991,8 +4136,8 @@ function showPersonContextMenu(person: PersonInfo, clientX: number, clientY: num
     menu.appendChild(button);
   };
 
-  addItem("E-Mail schreiben", () => composeMailToPerson(person));
-  addItem("Notizen mit " + person.name, () => filterNotesByPerson(person));
+  addItem(uiText("outlook.e-mail-schreiben"), () => composeMailToPerson(person));
+  addItem(uiText("outlook.notes-with-person", { name: person.name }), () => filterNotesByPerson(person));
 
   document.body.appendChild(menu);
 
@@ -4034,7 +4179,7 @@ function setActivePersons(persons: PersonInfo[]): void {
     );
     if (label) label.textContent = "@" + activePersons.length;
   } else {
-    button?.setAttribute("title", "Personen auswählen");
+    button?.setAttribute("title", uiText("outlook.personen-auswahlen"));
     if (label) label.textContent = "@";
   }
 
@@ -4070,7 +4215,7 @@ async function togglePersonPanel(): Promise<void> {
 
   personPanelOpen = true;
   panel.hidden = false;
-  panel.textContent = "Personen werden geladen …";
+  panel.textContent = uiText("outlook.personen-werden-geladen");
   button?.setAttribute("aria-expanded", "true");
 
   try {
@@ -4084,7 +4229,7 @@ async function togglePersonPanel(): Promise<void> {
   } catch (error) {
     console.error("Personen konnten nicht geladen werden:", error);
     if (personPanelOpen) {
-      panel.textContent = "Personen nicht verfügbar.";
+      panel.textContent = uiText("outlook.personen-nicht-verfugbar");
     }
   }
 }
@@ -4098,7 +4243,7 @@ function renderPersonPanel(persons: PersonInfo[]): void {
   allButton.type = "button";
   allButton.className = "person-filter-item" + (activePersons.length === 0 ? " active" : "");
   const allLabel = document.createElement("span");
-  allLabel.textContent = "Alle Personen";
+  allLabel.textContent = uiText("outlook.alle-personen");
   allButton.appendChild(allLabel);
   allButton.onclick = (event) => {
     event.stopPropagation();
@@ -4177,7 +4322,7 @@ function renderCurrentNotePersons(persons: PersonInfo[]): void {
     button.className = "note-person";
     button.dataset.normalizedName = person.normalizedName || person.name;
     button.textContent = "@" + person.name;
-    button.title = "E-Mail an " + person.name + " schreiben";
+    button.title = uiText("outlook.compose-to-person", { name: person.name });
     button.onclick = (event) => {
       event.stopPropagation();
       closePersonContextMenu();
@@ -4256,12 +4401,12 @@ async function loadFavorites(): Promise<void> {
 
     const items: SearchResultItem[] = Array.isArray(result.items) ? result.items : [];
     setInfoText("favorites-count", result.count ?? items.length);
-    renderSearchResults(items, "Favorit");
+    renderSearchResults(items, true);
   } catch (error) {
     console.error("Favoriten konnten nicht geladen werden:", error);
     if (sequence === searchSequence) {
       clearSearchResults();
-      setText("search-status", "Favoriten nicht verfügbar.");
+      setText("search-status", uiText("outlook.favoriten-nicht-verfugbar"));
     }
   }
 }
@@ -4293,16 +4438,16 @@ function setupDatabasePathButton(): void {
     try {
       const currentPath = await loadDatabasePath();
       const requestedPath = window.prompt(
-        "Neuer Datenbankpfad oder Zielordner:\n\n" +
-        "Existiert dort bereits eine MailNotes.sqlite, wird diese übernommen. " +
-        "Andernfalls wird die aktuelle Datenbank dorthin kopiert.",
+        uiText("outlook.neuer-datenbankpfad-oder-zielordner") +
+        uiText("outlook.existiert-dort-bereits-eine-mailnotes-sqlite-wird") +
+        uiText("outlook.andernfalls-wird-die-aktuelle-datenbank-dorthin-kopiert"),
         currentPath
       );
 
       if (requestedPath === null || requestedPath.trim() === "") return;
 
       button.disabled = true;
-      setInfoText("info-status", "Datenbank wird umgestellt …");
+      setInfoText("info-status", uiText("outlook.datenbank-wird-umgestellt"));
 
       const body = new URLSearchParams();
       body.append("path", requestedPath.trim());
@@ -4310,16 +4455,16 @@ function setupDatabasePathButton(): void {
       const result = await response.json();
 
       if (!response.ok || !result.ok) {
-        throw new Error(result.message || "Datenbankpfad konnte nicht geändert werden.");
+        throw new Error(result.message || uiText("outlook.datenbankpfad-konnte-nicht-geandert-werden"));
       }
 
       setInfoText("info-database-path", result.databasePath || requestedPath.trim());
       if (result.mode === "adopted") {
-        setInfoText("info-status", "Vorhandene Datenbank übernommen.");
+        setInfoText("info-status", uiText("outlook.vorhandene-datenbank-ubernommen"));
       } else if (result.mode === "moved") {
-        setInfoText("info-status", "Datenbank verschoben.");
+        setInfoText("info-status", uiText("outlook.datenbank-verschoben"));
       } else {
-        setInfoText("info-status", "Datenbankpfad unverändert.");
+        setInfoText("info-status", uiText("outlook.datenbankpfad-unverandert"));
       }
 
       await loadNote(itemChangeSequence);
@@ -4376,7 +4521,7 @@ function setupInfoPanel(): void {
 }
 
 async function loadStatistics(): Promise<void> {
-  setInfoText("info-status", "Wird aktualisiert …");
+  setInfoText("info-status", uiText("outlook.wird-aktualisiert"));
 
   try {
     const response = await fetch(AgentUrl + "/stats");
@@ -4400,7 +4545,7 @@ async function loadStatistics(): Promise<void> {
     setInfoText("info-status", "");
   } catch (error) {
     console.error("MailNotes-Statistik konnte nicht geladen werden:", error);
-    setInfoText("info-status", "Informationen nicht verfügbar.");
+    setInfoText("info-status", uiText("outlook.informationen-nicht-verfugbar"));
   }
 }
 
@@ -4444,7 +4589,7 @@ function scheduleSearch(searchText: string): void {
 
   setText(
     "search-status",
-    favoritesFilterActive || activeTags.length > 0 || activePersons.length > 0 ? "Gefilterte Suche …" : "Suche …"
+    favoritesFilterActive || activeTags.length > 0 || activePersons.length > 0 ? uiText("outlook.gefilterte-suche") : uiText("outlook.suche")
   );
   // Bereits beim Planen wird eine laufende aeltere Suche ungueltig. So kann
   // deren Antwort nicht waehrend der Debounce-Zeit wieder alte Treffer malen.
@@ -4554,13 +4699,13 @@ async function searchNotes(
 
     renderSearchResults(
       items,
-      favoriteOnly && tagNormalizedNames.length === 0 && personNormalizedNames.length === 0 ? "Favorit" : "Treffer"
+      favoriteOnly && tagNormalizedNames.length === 0 && personNormalizedNames.length === 0
     );
   } catch (error) {
     console.error("MailNotes-Suche fehlgeschlagen:", error);
     if (sequence === searchSequence) {
       clearSearchResults();
-      setText("search-status", "Suche nicht verfügbar.");
+      setText("search-status", uiText("outlook.suche-nicht-verfugbar"));
     }
   }
 }
@@ -4578,7 +4723,7 @@ function readableSearchSnippet(value: string): string {
   return (output.textContent || "").replace(/\s+/g, " ").trim();
 }
 
-function renderSearchResults(items: SearchResultItem[], singularLabel: string = "Treffer"): void {
+function renderSearchResults(items: SearchResultItem[], favoritesOnly = false): void {
   const results = document.getElementById("search-results");
   if (!results) {
     return;
@@ -4588,15 +4733,15 @@ function renderSearchResults(items: SearchResultItem[], singularLabel: string = 
   results.hidden = false;
 
   if (items.length === 0) {
-    setText("search-status", "Keine Treffer.");
+    setText("search-status", uiText("outlook.keine-treffer"));
     return;
   }
 
   setText(
     "search-status",
     items.length === 1
-      ? "1 " + singularLabel
-      : items.length + " " + (singularLabel === "Favorit" ? "Favoriten" : "Treffer")
+      ? "1 " + uiText(favoritesOnly ? "outlook.favorit" : "outlook.treffer")
+      : items.length + " " + uiText(favoritesOnly ? "outlook.favoriten" : "outlook.treffer")
   );
 
   const fragment = document.createDocumentFragment();
@@ -4608,12 +4753,12 @@ function renderSearchResults(items: SearchResultItem[], singularLabel: string = 
 
     const subject = document.createElement("span");
     subject.className = "search-result-subject";
-    subject.textContent = item.subject || "(Ohne Betreff)";
+    subject.textContent = item.subject || uiText("outlook.ohne-betreff");
     button.appendChild(subject);
 
     const meta = document.createElement("span");
     meta.className = "search-result-meta";
-    const sender = item.senderName || item.senderAddress || "Unbekannter Absender";
+    const sender = item.senderName || item.senderAddress || uiText("outlook.unbekannter-absender");
     meta.textContent = sender + (item.mailDate ? " · " + formatDate(item.mailDate) : "");
     button.appendChild(meta);
 
@@ -4632,8 +4777,8 @@ function renderSearchResults(items: SearchResultItem[], singularLabel: string = 
 
       const noteIcon = document.createElement("span");
       noteIcon.className = "search-result-note-icon";
-      noteIcon.setAttribute("aria-label", "Notiz");
-      noteIcon.setAttribute("title", "Notiz");
+      noteIcon.setAttribute("aria-label", uiText("outlook.notiz"));
+      noteIcon.setAttribute("title", uiText("outlook.notiz"));
       noteRow.appendChild(noteIcon);
 
       const snippet = document.createElement("span");
@@ -4729,10 +4874,11 @@ function showMailInformation() {
 }
 
 function formatWorkflowDate(value: string): string {
-  return new Intl.DateTimeFormat("de-DE", {
+  const date = new Intl.DateTimeFormat(uiLocale, {
     weekday: "short", day: "2-digit", month: "2-digit", year: "numeric",
     hour: "2-digit", minute: "2-digit"
-  }).format(new Date(value)) + " Uhr";
+  }).format(new Date(value));
+  return uiText("outlook.workflow-date", { date });
 }
 
 function updateNoteWorkflowUI(): void {
@@ -4750,7 +4896,7 @@ function updateNoteWorkflowUI(): void {
     reminderButton.classList.toggle("active", Boolean(currentReminderUTC) && !completed);
     reminderButton.classList.toggle("scheduled", Boolean(currentReminderUTC) && !completed && !due);
     reminderButton.classList.toggle("overdue", due);
-    reminderButton.title = currentReminderUTC ? "Wiedervorlage ändern" : "Wiedervorlage setzen";
+    reminderButton.title = currentReminderUTC ? uiText("outlook.wiedervorlage-andern") : uiText("outlook.wiedervorlage-setzen");
     reminderButton.setAttribute("aria-label", reminderButton.title);
     reminderButton.setAttribute("aria-haspopup", "dialog");
   }
@@ -4759,7 +4905,7 @@ function updateNoteWorkflowUI(): void {
     completedButton.disabled = noteLock.readOnly || autosaveSuppressed || !getCurrentMailSnapshot();
     completedButton.classList.toggle("active", completed);
     completedButton.setAttribute("aria-pressed", String(completed));
-    completedButton.title = completed ? "Wieder öffnen" : "Als erledigt markieren";
+    completedButton.title = completed ? uiText("outlook.wieder-offnen") : uiText("outlook.als-erledigt-markieren");
     completedButton.setAttribute("aria-label", completedButton.title);
   }
   if (reminder) {
@@ -4767,13 +4913,13 @@ function updateNoteWorkflowUI(): void {
     reminder.textContent = currentReminderUTC ? "↺ " + formatWorkflowDate(currentReminderUTC) : "";
     reminder.classList.toggle("overdue", due);
     reminder.classList.toggle("scheduled", Boolean(currentReminderUTC) && !completed && !due);
-    reminder.title = "Wiedervorlage ändern oder entfernen";
+    reminder.title = uiText("outlook.wiedervorlage-andern-oder-entfernen");
     reminder.disabled = noteLock.readOnly;
   }
   if (completion) {
     completion.hidden = !supported || !completed;
     completion.textContent = completed ? "✓ " + formatWorkflowDate(currentCompletedUTC) : "";
-    completion.title = "Wieder öffnen";
+    completion.title = uiText("outlook.wieder-offnen");
     completion.disabled = noteLock.readOnly;
   }
   if (status) status.hidden = !supported || (!currentReminderUTC && !completed);
@@ -4797,7 +4943,7 @@ function renderReminderFilterCount(): void {
   document.querySelectorAll<HTMLElement>("[data-reminder-count]").forEach(element => {
     const value = counts[element.dataset.reminderCount || ""];
     element.textContent = "(" + (value ?? "–") + ")";
-    element.title = value === null ? "Für diese Zahl bitte den Agenten aktualisieren" : "";
+    element.title = value === null ? uiText("outlook.fur-diese-zahl-bitte-den-agenten-aktualisieren") : "";
   });
   const state = dueFilterActive ? reminderFilterState : "off";
   const count = state === "due" ? overdueReminderCount
@@ -4808,10 +4954,15 @@ function renderReminderFilterCount(): void {
   if (!filter) return;
   filter.classList.toggle("has-due", overdueReminderCount > 0 && ["off", "active", "due"].includes(state));
   filter.classList.toggle("has-reminders", count !== null && count > 0 && state !== "completed");
-  const adjective = state === "due" ? "fällige" : state === "future" ? "zukünftige" : state === "completed" ? "erledigte" : "offene";
-  let label = count === null ? "Erledigte Wiedervorlagen – bitte Agent aktualisieren"
-    : count + " " + adjective + (count === 1 ? " Wiedervorlage" : " Wiedervorlagen");
-  if ((state === "off" || state === "active") && overdueReminderCount > 0) label += " · " + overdueReminderCount + " fällig";
+  let label: string;
+  if (count === null) {
+    label = uiText("outlook.erledigte-wiedervorlagen-bitte-agent-aktualisieren");
+  } else {
+    const group = state === "due" || state === "future" || state === "completed" ? state : "active";
+    const form = count === 1 ? "one" : "other";
+    label = uiText(`outlook.reminder-count-${group}-${form}`, { count });
+  }
+  if ((state === "off" || state === "active") && overdueReminderCount > 0) label += " · " + overdueReminderCount + uiText("outlook.fallig");
   filter.title = label;
   filter.setAttribute("aria-label", label);
 }
@@ -4838,11 +4989,11 @@ async function refreshDueCount(): Promise<void> {
     const dueNotice = document.getElementById("reminder-due-notice");
     if (dueNotice) {
       dueNotice.hidden = overdue === 0 || dueFilterActive;
-      const text = "↺ " + overdue + " fällig";
+      const text = "↺ " + overdue + uiText("outlook.fallig");
       const action = document.getElementById("reminder-due-action");
       if (action) {
         if (action.textContent !== text) action.textContent = text;
-        action.setAttribute("aria-label", (overdue === 1 ? "1 fällige Wiedervorlage" : overdue + " fällige Wiedervorlagen") + " anzeigen; Suche und andere Filter zurücksetzen");
+        action.setAttribute("aria-label", (overdue === 1 ? uiText("outlook.1-fallige-wiedervorlage") : overdue + uiText("outlook.fallige-wiedervorlagen")) + uiText("outlook.anzeigen-suche-und-andere-filter-zurucksetzen"));
       }
     }
     renderReminderFilterCount();
@@ -4890,9 +5041,9 @@ function showReminderDialog(): void {
   const form = document.createElement("form");
   const title = document.createElement("h2");
   title.id = "note-reminder-dialog-title";
-  title.textContent = "Wiedervorlage";
+  title.textContent = uiText("outlook.wiedervorlage");
   const label = document.createElement("label");
-  label.textContent = "Datum und Uhrzeit";
+  label.textContent = uiText("outlook.datum-und-uhrzeit");
   const input = document.createElement("input");
   input.type = "datetime-local";
   input.required = true;
@@ -4922,23 +5073,23 @@ function showReminderDialog(): void {
     saving = true;
     input.disabled = true;
     actions.querySelectorAll("button").forEach(control => control.disabled = true);
-    feedback.textContent = "Speichert …";
+    feedback.textContent = uiText("outlook.speichert");
     currentReminderUTC = value;
     try {
       const saved = await saveNoteWorkflow();
       if (saved || sequence !== itemChangeSequence) { close(); return; }
-      feedback.textContent = "Nicht gespeichert. Bitte erneut versuchen; den Speicherhinweis unter der Notiz beachten.";
+      feedback.textContent = uiText("outlook.nicht-gespeichert-bitte-erneut-versuchen-den-speicherhinweis");
     } catch {
-      feedback.textContent = "Speichern fehlgeschlagen. Bitte erneut versuchen.";
+      feedback.textContent = uiText("outlook.speichern-fehlgeschlagen-bitte-erneut-versuchen");
     } finally {
       saving = false;
       input.disabled = false;
       actions.querySelectorAll("button").forEach(control => control.disabled = false);
     }
   };
-  button("Abbrechen", close);
-  button("Entfernen", () => apply(""));
-  const saveButton = button("Speichern");
+  button(uiText("outlook.abbrechen"), close);
+  button(uiText("outlook.entfernen"), () => apply(""));
+  const saveButton = button(uiText("outlook.speichern"));
   saveButton.type = "submit";
   saveButton.setAttribute("aria-keyshortcuts", "Enter");
   form.addEventListener("submit", event => {
@@ -5006,20 +5157,20 @@ function noteClipboardImage(clipboard: DataTransfer | null): File | null {
 }
 
 async function insertNoteImageFile(image: File, editor: HTMLElement, target: NoteImageTarget, active = () => true): Promise<boolean> {
-  if (image.type !== "image/png" && image.type !== "image/jpeg") throw new Error("Bitte ein PNG- oder JPEG-Bild auswählen.");
-  if (!image.size || image.size > NOTE_IMAGE_LIMIT) throw new Error("Das Bild muss zwischen 1 Byte und 5 MiB groß sein.");
+  if (image.type !== "image/png" && image.type !== "image/jpeg") throw new Error(uiText("outlook.bitte-ein-png-oder-jpeg-bild-auswahlen"));
+  if (!image.size || image.size > NOTE_IMAGE_LIMIT) throw new Error(uiText("outlook.das-bild-muss-zwischen-1-byte-und"));
   const data = await new Promise<string>((resolve, reject) => {
     const reader = new FileReader();
-    reader.onerror = () => reject(new Error("Das Bild konnte nicht gelesen werden."));
+    reader.onerror = () => reject(new Error(uiText("outlook.das-bild-konnte-nicht-gelesen-werden")));
     reader.onload = () => resolve(String(reader.result));
     reader.readAsDataURL(image);
   });
   if (!active()) return false;
   if (target.sequence !== itemChangeSequence || target.state !== noteImageState || autosaveSuppressed) {
-    throw new Error("Die E-Mail wurde gewechselt. Bitte das Bild bei der gewünschten Notiz erneut einfügen.");
+    throw new Error(uiText("outlook.die-e-mail-wurde-gewechselt-bitte-das"));
   }
   if (getEditorText("note-content") !== target.source || !editor.contains(target.range.commonAncestorContainer)) {
-    throw new Error("Die Notiz wurde geändert. Bitte das Bild erneut einfügen.");
+    throw new Error(uiText("outlook.die-notiz-wurde-geandert-bitte-das-bild"));
   }
   const imageId = crypto.randomUUID();
   target.state.uploads.set(imageId, { imageId, mediaType: image.type, dataBase64: data.split(",", 2)[1] });
@@ -5049,38 +5200,38 @@ function pasteNoteImage(event: ClipboardEvent, editor: HTMLElement): void {
   if (noteLock.readOnly || !noteImageState || autosaveSuppressed || !event.clipboardData) return;
   const image = noteClipboardImage(event.clipboardData);
   if (!image) {
-    if (!event.clipboardData.getData("text/plain")) setAutosaveStatus("Outlook hat kein PNG oder JPEG aus der Zwischenablage übergeben.");
+    if (!event.clipboardData.getData("text/plain")) setAutosaveStatus(uiText("outlook.outlook-hat-kein-png-oder-jpeg-aus"));
     return;
   }
   event.preventDefault();
   const target = captureNoteImageTarget(editor);
   if (!target) return;
   void insertNoteImageFile(image, editor, target).catch(error => {
-    if (target.sequence === itemChangeSequence) setAutosaveStatus(error instanceof Error ? error.message : "Das Bild konnte nicht eingefügt werden.");
+    if (target.sequence === itemChangeSequence) setAutosaveStatus(error instanceof Error ? error.message : uiText("outlook.das-bild-konnte-nicht-eingefugt-werden"));
   });
 }
 
 function openNoteImageDialog(editor: HTMLElement): void {
   if (document.getElementById("note-image-dialog")) return;
   const target = captureNoteImageTarget(editor);
-  if (!target) { setAutosaveStatus("Bilder können erst nach dem Laden der Notiz eingefügt werden."); return; }
+  if (!target) { setAutosaveStatus(uiText("outlook.bilder-konnen-erst-nach-dem-laden-der")); return; }
   noteMarkdownImageDialogOpen = true;
   let active = true, busy = false, inserted = false;
   const dialog = document.createElement("dialog");
   dialog.id = "note-image-dialog"; dialog.className = "note-image-dialog";
   dialog.setAttribute("aria-labelledby", "note-image-dialog-title");
-  const title = document.createElement("h3");title.id = "note-image-dialog-title";title.textContent = "Bild einfügen";
-  const hint = document.createElement("p");hint.textContent = "Bilddatei auswählen oder ein kopiertes Bild hier einfügen.";
-  const choose = document.createElement("button");choose.type = "button";choose.className = "confirm-button";choose.textContent = "Bilddatei auswählen …";
+  const title = document.createElement("h3");title.id = "note-image-dialog-title";title.textContent = uiText("outlook.bild-einfugen");
+  const hint = document.createElement("p");hint.textContent = uiText("outlook.bilddatei-auswahlen-oder-ein-kopiertes-bild-hier");
+  const choose = document.createElement("button");choose.type = "button";choose.className = "confirm-button";choose.textContent = uiText("outlook.bilddatei-auswahlen");
   const file = document.createElement("input");file.type = "file";file.accept = "image/png,image/jpeg";file.hidden = true;
   const paste = document.createElement("div");paste.className = "note-image-paste";paste.contentEditable = "true";paste.tabIndex = 0;
-  paste.setAttribute("role", "textbox");paste.setAttribute("aria-label", "Bild aus der Zwischenablage einfügen");
-  paste.textContent = /Mac|iPhone|iPad/.test(navigator.platform) ? "Kopiertes Bild mit ⌘V einfügen" : "Kopiertes Bild mit Strg+V einfügen";
+  paste.setAttribute("role", "textbox");paste.setAttribute("aria-label", uiText("outlook.bild-aus-der-zwischenablage-einfugen"));
+  paste.textContent = /Mac|iPhone|iPad/.test(navigator.platform) ? uiText("outlook.kopiertes-bild-mit-v-einfugen") : uiText("outlook.kopiertes-bild-mit-strg-v-einfugen");
   paste.addEventListener("beforeinput", event => event.preventDefault());
-  const formats = document.createElement("p");formats.className = "note-image-formats";formats.textContent = "PNG oder JPEG, bis 5 MiB.";
+  const formats = document.createElement("p");formats.className = "note-image-formats";formats.textContent = uiText("outlook.image-formats");
   const feedback = document.createElement("div");feedback.className = "note-image-feedback";feedback.setAttribute("role", "status");
   const actions = document.createElement("div");actions.className = "note-image-actions";
-  const cancel = document.createElement("button");cancel.type = "button";cancel.className = "confirm-button";cancel.textContent = "Abbrechen";
+  const cancel = document.createElement("button");cancel.type = "button";cancel.className = "confirm-button";cancel.textContent = uiText("outlook.abbrechen");
   const close = () => {
     active = false;noteMarkdownImageDialogOpen = false;nativeImageDialogInsert = null;dialog.close();dialog.remove();
     if (target.sequence === itemChangeSequence && target.state === noteImageState) {
@@ -5092,9 +5243,9 @@ function openNoteImageDialog(editor: HTMLElement): void {
   };
   const insert = async (image: File) => {
     if (busy) return;
-    busy = true;choose.disabled = true;feedback.textContent = "Bild wird eingefügt …";
+    busy = true;choose.disabled = true;feedback.textContent = uiText("outlook.bild-wird-eingefugt");
     try { if (await insertNoteImageFile(image, editor, target, () => active)) { inserted = true;close(); } }
-    catch (error) { if (active) feedback.textContent = error instanceof Error ? error.message : "Das Bild konnte nicht eingefügt werden."; }
+    catch (error) { if (active) feedback.textContent = error instanceof Error ? error.message : uiText("outlook.das-bild-konnte-nicht-eingefugt-werden"); }
     finally { busy = false;choose.disabled = false; }
   };
   nativeImageDialogInsert = insert;
@@ -5108,7 +5259,7 @@ function openNoteImageDialog(editor: HTMLElement): void {
     event.preventDefault();
     const image = noteClipboardImage(event.clipboardData);
     if (image) void insert(image);
-    else feedback.textContent = "Kein PNG- oder JPEG-Bild erhalten. Bitte ein Bild kopieren oder eine Datei auswählen.";
+    else feedback.textContent = uiText("outlook.kein-png-oder-jpeg-bild-erhalten-bitte");
   });
   cancel.addEventListener("click", close);
   dialog.addEventListener("cancel", event => { event.preventDefault();close(); });
@@ -5139,7 +5290,7 @@ async function loadNote(
   if (!messageId) {
     setEditorText(
       "note-content",
-      "Keine Message-ID vorhanden."
+      uiText("outlook.keine-message-id-vorhanden")
     );
 
     setEditorText(
@@ -5274,7 +5425,7 @@ async function loadNote(
       setEditorText("note-content", draft.content);
       setEditorText("note-links", draft.links);
       autosaveRevision++;
-      setAutosaveStatus(noteImageState?.conflict ? NOTE_CONFLICT_STATUS : "Entwurf nicht gespeichert");
+      setAutosaveStatus(noteImageState?.conflict ? NOTE_CONFLICT_STATUS : uiText("outlook.entwurf-nicht-gespeichert"));
     }
 
     noteLoadSequence = null;
@@ -5318,7 +5469,7 @@ async function loadNote(
     );
 
     setNoteMeta("", "");
-    setAutosaveStatus("Laden fehlgeschlagen");
+    setAutosaveStatus(uiText("outlook.laden-fehlgeschlagen"));
 
     await renderLinks(expectedSequence);
     clearBacklinks();
@@ -5371,7 +5522,7 @@ function scheduleAutosave(): void {
   // Snapshot erst beim tatsächlichen Speichern erzeugen. Insbesondere
   // getEditorText() -> innerText darf bei contenteditable nicht bei jedem
   // Tastendruck synchron einen Layout-/DOM-Lauf erzwingen.
-  setAutosaveStatus(noteImageState?.conflict ? NOTE_CONFLICT_STATUS : "Nicht gespeichert");
+  setAutosaveStatus(noteImageState?.conflict ? NOTE_CONFLICT_STATUS : uiText("outlook.nicht-gespeichert"));
 
   if (autosaveTimer !== undefined) {
     window.clearTimeout(autosaveTimer);
@@ -5444,7 +5595,7 @@ async function drainAutosave(): Promise<boolean> {
         return false;
       }
 
-      mnPerfMeasure("autosave status", () => setAutosaveStatus("Speichert …"));
+      mnPerfMeasure("autosave status", () => setAutosaveStatus(uiText("outlook.speichert")));
 
       try {
         const saveStarted = performance.now();
@@ -5482,15 +5633,12 @@ async function drainAutosave(): Promise<boolean> {
           void refreshDueCount();
           if (dueFilterActive) void refreshSearchForCurrentState();
           void synchronizeMailNotesCategoryForCurrentItem();
-          setAutosaveStatus(
-            autosaveCompletedRevision < autosaveRevision
-              ? "Speichert …"
-              : "Gespeichert"
-          );
+          if (autosaveCompletedRevision < autosaveRevision) setAutosaveStatus(uiText("outlook.speichert"));
+          else setAutosaveStatus(uiText("outlook.gespeichert"), 3000);
         }
       } catch (error) {
         if (snapshot.sequence === itemChangeSequence) {
-          setAutosaveStatus(error instanceof Error ? error.message : "Speichern fehlgeschlagen");
+          setAutosaveStatus(error instanceof Error ? error.message : uiText("outlook.speichern-fehlgeschlagen"));
         }
 
         console.error(error);
@@ -5557,7 +5705,7 @@ function setAutosaveStatus(text: string, clearAfterMs = 0): void {
   }
 }
 
-const NOTE_CONFLICT_STATUS = "Speicherkonflikt. Der lokale Entwurf bleibt erhalten.";
+const NOTE_CONFLICT_STATUS = uiText("outlook.speicherkonflikt-der-lokale-entwurf-bleibt-erhalten");
 
 async function saveNoteWithImages(snapshot: NoteSaveSnapshot, state: NoteImageState): Promise<any> {
   const { imageState, sequence, revision, ...note } = snapshot;
@@ -5568,7 +5716,7 @@ async function saveNoteWithImages(snapshot: NoteSaveSnapshot, state: NoteImageSt
   const imageUploads = Array.from(state.uploads.values()).filter(({ imageId }) => references.has(imageId));
   const body = JSON.stringify({ ...note, expectedRevision: state.revision, imageUploads });
   if (new Blob([body]).size > NOTE_JSON_LIMIT) {
-    throw new Error("Die Notiz mit Bildern überschreitet das Speicherlimit von 24 MiB.");
+    throw new Error(uiText("outlook.die-notiz-mit-bildern-uberschreitet-das-speicherlimit"));
   }
 
   const response = await fetch(AgentUrl + "/note", {
@@ -5578,16 +5726,16 @@ async function saveNoteWithImages(snapshot: NoteSaveSnapshot, state: NoteImageSt
     keepalive: new Blob([body]).size < 60000
   });
 
-  if (response.status === 423) throw new Error("Die Notiz wurde gesperrt. Der lokale Entwurf bleibt erhalten. Bitte die Notiz erneut öffnen.");
+  if (response.status === 423) throw new Error(uiText("outlook.die-notiz-wurde-gesperrt-der-lokale-entwurf"));
   if (response.status === 409) {
     state.conflict = true;
     throw new Error(NOTE_CONFLICT_STATUS);
   }
-  if (!response.ok) throw new Error("Speichern fehlgeschlagen (HTTP " + response.status + ").");
+  if (!response.ok) throw new Error(uiText("outlook.speichern-fehlgeschlagen-http", { status: response.status }));
 
   const result = await response.json();
   if (!result.saved || !Number.isInteger(result.revision)) {
-    throw new Error("Der Agent hat das Speichern nicht bestätigt.");
+    throw new Error(uiText("outlook.der-agent-hat-das-speichern-nicht-bestatigt"));
   }
   state.revision = result.revision;
   for (const { imageId } of imageUploads) state.uploads.delete(imageId);
@@ -5727,7 +5875,7 @@ async function addLinkFromInput() {
   if (links.includes(value)) {
     setText(
       "mail-link-status",
-      "Dieser Link ist bereits vorhanden."
+      uiText("outlook.dieser-link-ist-bereits-vorhanden")
     );
 
     return;
@@ -5748,7 +5896,7 @@ async function addLinkFromInput() {
 
     setText(
       "mail-link-status",
-      saved ? "Link hinzugefügt." : "Link hinzugefügt, Speichern fehlgeschlagen."
+      saved ? uiText("outlook.link-hinzugefugt") : uiText("outlook.link-hinzugefugt-speichern-fehlgeschlagen")
     );
 
     window.setTimeout(() => {
@@ -5761,7 +5909,7 @@ async function addLinkFromInput() {
   } catch (error) {
     setText(
       "mail-link-status",
-      "Link hinzugefügt, Speichern fehlgeschlagen."
+      uiText("outlook.link-hinzugefugt-speichern-fehlgeschlagen")
     );
 
     console.error(error);
@@ -5775,7 +5923,7 @@ async function rememberCurrentMailLink() {
   if (!item) {
     setText(
       "mail-link-status",
-      "Keine Mail ausgewählt."
+      uiText("outlook.keine-mail-ausgewahlt")
     );
 
     return;
@@ -5787,7 +5935,7 @@ async function rememberCurrentMailLink() {
   if (!messageId) {
     setText(
       "mail-link-status",
-      "Keine Message-ID vorhanden."
+      uiText("outlook.keine-message-id-vorhanden")
     );
 
     return;
@@ -5814,7 +5962,7 @@ async function rememberCurrentMailLink() {
   try {
     setText(
       "mail-link-status",
-      "Mail-Link wird gemerkt …"
+      uiText("outlook.mail-link-wird-gemerkt")
     );
 
     // Der LinkBuffer registriert eine bisher unbekannte Mail selbst
@@ -5833,7 +5981,7 @@ async function rememberCurrentMailLink() {
 
     setText(
       "mail-link-status",
-      "Mail-Link gemerkt."
+      uiText("outlook.mail-link-gemerkt")
     );
 
     window.setTimeout(() => {
@@ -5846,7 +5994,7 @@ async function rememberCurrentMailLink() {
   } catch (error) {
     setText(
       "mail-link-status",
-      "Mail-Link konnte nicht gemerkt werden."
+      uiText("outlook.mail-link-konnte-nicht-gemerkt-werden")
     );
 
     console.error(error);
@@ -5868,7 +6016,7 @@ async function fileLinkRequest(path: string, parameters: Record<string, string>,
       method, headers: { "X-MailNotes-FileLinks": "1" }, signal: controller.signal
     });
     const data = await response.json();
-    if (!response.ok || !data.ok) throw new Error(data.message || "Dateiverknüpfung fehlgeschlagen.");
+    if (!response.ok || !data.ok) throw new Error(data.message || uiText("outlook.dateiverknupfung-fehlgeschlagen"));
     return data;
   } finally { window.clearTimeout(timeout); }
 }
@@ -5883,13 +6031,13 @@ async function openFileLinkWindow(): Promise<void> {
   if (fileLinkWindowActive) {
     if (fileLinkWindowMailID && currentMailNotesId === fileLinkWindowMailID) {
       try { await fileLinkRequest("/filelinks/window", { mailNotesId: fileLinkWindowMailID }, "POST"); }
-      catch (error) { showFileLinkFeedback(error instanceof Error ? error.message : "Dateifenster nicht erreichbar."); }
-    } else showFileLinkFeedback("Das Dateifenster gehört noch zur zuvor ausgewählten Mail. Bitte dort zuerst Fertig wählen.");
+      catch (error) { showFileLinkFeedback(error instanceof Error ? error.message : uiText("outlook.dateifenster-nicht-erreichbar")); }
+    } else showFileLinkFeedback(uiText("outlook.das-dateifenster-gehort-noch-zur-zuvor-ausgewahlten"));
     return;
   }
   if (autosaveSuppressed || !getCurrentMailSnapshot()) return;
   if (!fileLinksSupported) {
-    showFileLinkFeedback("Bitte den aktualisierten Agenten starten, um Dateien zu verknüpfen."); return;
+    showFileLinkFeedback(uiText("outlook.bitte-den-aktualisierten-agenten-starten-um-dateien")); return;
   }
   const sequence = itemChangeSequence;
   fileLinkWindowActive = true;
@@ -5899,10 +6047,10 @@ async function openFileLinkWindow(): Promise<void> {
     if (!currentNoteExists) autosaveRevision++;
     if (!await requestAutosave(true) || sequence !== itemChangeSequence) return;
     const mailID = currentMailNotesId;
-    if (!mailID) throw new Error("Die Notiz konnte nicht zugeordnet werden.");
+    if (!mailID) throw new Error(uiText("outlook.die-notiz-konnte-nicht-zugeordnet-werden"));
     fileLinkWindowMailID = mailID;
     const { token } = await fileLinkRequest("/filelinks/window", { mailNotesId: mailID }, "POST");
-    showFileLinkFeedback("Dateifenster geöffnet – weitere Dateien dort hinzufügen.");
+    showFileLinkFeedback(uiText("outlook.dateifenster-geoffnet-weitere-dateien-dort-hinzufugen"));
     let savedRevision = 0;
     const deadline = Date.now() + 24 * 60 * 60 * 1000;
     while (Date.now() < deadline) {
@@ -5912,7 +6060,7 @@ async function openFileLinkWindow(): Promise<void> {
         savedRevision = revision;
         if (currentMailNotesId === mailID) void renderFileLinks(itemChangeSequence);
       }
-      if (state === "error") throw new Error(message || "Dateien konnten nicht verknüpft werden.");
+      if (state === "error") throw new Error(message || uiText("outlook.dateien-konnten-nicht-verknupft-werden"));
       if (state === "done") {
         if (currentMailNotesId === mailID) {
           showFileLinkFeedback("");
@@ -5925,9 +6073,9 @@ async function openFileLinkWindow(): Promise<void> {
         return;
       }
     }
-    if (currentMailNotesId === mailID) showFileLinkFeedback("Dateiauswahl abgelaufen. Bitte erneut öffnen.");
+    if (currentMailNotesId === mailID) showFileLinkFeedback(uiText("outlook.dateiauswahl-abgelaufen-bitte-erneut-offnen"));
   } catch (error) {
-    if (sequence === itemChangeSequence) showFileLinkFeedback(error instanceof Error ? error.message : "Dateiverknüpfung fehlgeschlagen.");
+    if (sequence === itemChangeSequence) showFileLinkFeedback(error instanceof Error ? error.message : uiText("outlook.dateiverknupfung-fehlgeschlagen"));
   } finally { fileLinkWindowActive = false; fileLinkWindowMailID = ""; }
 }
 
@@ -5955,7 +6103,7 @@ async function renderFileLinks(expectedSequence: number): Promise<void> {
     let unavailable = 0, unchecked = 0;
     const updateWarning = () => {
       if (!current()) return;
-      warning.textContent = [unavailable ? `${unavailable} Datei(en) nicht erreichbar` : "", unchecked ? "Dateiprüfung nicht abgeschlossen" : ""].filter(Boolean).join(" · ");
+      warning.textContent = [unavailable ? uiText("outlook.unavailable-files", { count: unavailable }) : "", unchecked ? uiText("outlook.dateiprufung-nicht-abgeschlossen") : ""].filter(Boolean).join(" · ");
       warning.hidden = !warning.textContent;
     };
     const checks: (() => Promise<void>)[] = [];
@@ -5966,7 +6114,7 @@ async function renderFileLinks(expectedSequence: number): Promise<void> {
       title.innerHTML = '<svg class="file-link-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M10 13a5 5 0 0 0 7.1 0l2-2a5 5 0 0 0-7.1-7.1l-1.2 1.2"/><path d="M14 11a5 5 0 0 0-7.1 0l-2 2a5 5 0 0 0 7.1 7.1l1.2-1.2"/></svg>';
       title.appendChild(document.createTextNode(file.name));
       const subtitle = document.createElement("span"); subtitle.className = "link-subtitle";
-      subtitle.textContent = file.local ? "Wird geprüft …" : "Auf diesem Gerät nicht verfügbar";
+      subtitle.textContent = file.local ? uiText("outlook.wird-gepruft") : uiText("outlook.auf-diesem-gerat-nicht-verfugbar");
       open.append(title, subtitle);
       open.onclick = event => {
         event.preventDefault();
@@ -5974,10 +6122,10 @@ async function renderFileLinks(expectedSequence: number): Promise<void> {
           .catch(error => { if (current()) showFileLinkFeedback(error.message); });
       };
       const actions = document.createElement("div"); actions.className = "link-actions";
-      const copy = createCopyButton(file.path, "Dateipfad kopieren");
+      const copy = createCopyButton(file.path, uiText("outlook.dateipfad-kopieren"));
       const remove = document.createElement("button"); remove.className = "link-action"; remove.type = "button";
       remove.disabled = noteLock.readOnly;
-      remove.title = "Verknüpfung entfernen"; remove.setAttribute("aria-label", "Verknüpfung entfernen");
+      remove.title = uiText("outlook.verknupfung-entfernen"); remove.setAttribute("aria-label", uiText("outlook.verknupfung-entfernen"));
       remove.innerHTML = '<span class="icon-delete">×</span>';
       remove.onclick = async () => {
         remove.disabled = true;
@@ -5985,7 +6133,7 @@ async function renderFileLinks(expectedSequence: number): Promise<void> {
           await fileLinkRequest("/filelinks", { mailNotesId: mailID, linkId: file.id }, "DELETE");
           if (current()) await renderFileLinks(expectedSequence);
         } catch (error) {
-          if (current()) showFileLinkFeedback(error instanceof Error ? error.message : "Entfernen fehlgeschlagen.");
+          if (current()) showFileLinkFeedback(error instanceof Error ? error.message : uiText("outlook.entfernen-fehlgeschlagen"));
         } finally { remove.disabled = false; }
       };
       actions.append(copy, remove); row.append(open, actions); list.append(row);
@@ -5995,11 +6143,11 @@ async function renderFileLinks(expectedSequence: number): Promise<void> {
         try {
           const result = await fileLinkRequest("/filelinks/check", { mailNotesId: mailID, linkId: file.id });
           if (!current()) return;
-          subtitle.textContent = result.available ? "" : "Datei nicht erreichbar";
+          subtitle.textContent = result.available ? "" : uiText("outlook.datei-nicht-erreichbar");
           if (!result.available) { unavailable++; row.classList.add("file-link-unavailable"); }
         } catch {
           if (!current()) return;
-          unchecked++; subtitle.textContent = "Prüfung nicht möglich";
+          unchecked++; subtitle.textContent = uiText("outlook.prufung-nicht-moglich");
         }
         updateWarning();
       });
@@ -6012,7 +6160,7 @@ async function renderFileLinks(expectedSequence: number): Promise<void> {
     }));
   } catch (error) {
     if (current()) {
-      warning.textContent = "Dateiverknüpfungen konnten nicht geladen werden."; warning.hidden = false;
+      warning.textContent = uiText("outlook.dateiverknupfungen-konnten-nicht-geladen-werden"); warning.hidden = false;
     }
   }
 }
@@ -6097,7 +6245,7 @@ async function renderLinks(
     const copyButton =
       createCopyButton(
         url,
-        "Link kopieren"
+        uiText("outlook.link-kopieren")
       );
 
     const deleteButton =
@@ -6111,7 +6259,7 @@ async function renderLinks(
 
     deleteButton.disabled = noteLock.readOnly;
     deleteButton.title =
-      "Link entfernen";
+      uiText("outlook.link-entfernen");
 
     deleteButton.innerHTML =
       '<span class="icon-delete">×</span>';
@@ -6178,7 +6326,7 @@ async function resolveRenderedMailLink(
         "📧 " +
         (
           resolved.title ||
-          "Verknüpfte Mail"
+          uiText("outlook.verknupfte-mail")
         );
 
       subtitle.textContent =
@@ -6190,11 +6338,11 @@ async function resolveRenderedMailLink(
     }
 
     subtitle.textContent =
-      "Mail konnte nicht aufgelöst werden.";
+      uiText("outlook.mail-konnte-nicht-aufgelost-werden");
 
   } catch (error) {
     subtitle.textContent =
-      "MailNotesAgent nicht erreichbar.";
+      uiText("outlook.mailnotesagent-nicht-erreichbar");
 
     console.error(error);
   }
@@ -6321,7 +6469,7 @@ async function deleteBacklink(
       await response.text();
 
     throw new Error(
-      "Backlink konnte nicht gelöscht werden (HTTP " +
+      uiText("outlook.backlink-konnte-nicht-geloscht-werden-http") +
       response.status +
       "): " +
       responseText
@@ -6406,7 +6554,7 @@ async function renderBacklinks(
         "📧 " +
         (
           item.subject ||
-          "Verknüpfte Mail"
+          uiText("outlook.verknupfte-mail")
         );
 
       const subtitle =
@@ -6449,7 +6597,7 @@ async function renderBacklinks(
       const copyButton =
         createCopyButton(
           mailLink,
-          "Mail-Link kopieren"
+          uiText("outlook.mail-link-kopieren")
         );
 
       const deleteButton =
@@ -6462,7 +6610,7 @@ async function renderBacklinks(
         "button";
 
       deleteButton.title =
-        "Backlink entfernen";
+        uiText("outlook.backlink-entfernen");
 
       deleteButton.innerHTML =
         '<span class="icon-delete">×</span>';
@@ -6491,7 +6639,7 @@ async function renderBacklinks(
 
           setText(
             "mail-link-status",
-            "Backlink gelöscht."
+            uiText("outlook.backlink-geloscht")
           );
 
           window.setTimeout(() => {
@@ -6509,7 +6657,7 @@ async function renderBacklinks(
           deleteButton.disabled = false;
           setText(
             "mail-link-status",
-            "Backlink konnte nicht gelöscht werden."
+            uiText("outlook.backlink-konnte-nicht-geloscht-werden")
           );
           console.error(error);
         }
@@ -6637,12 +6785,12 @@ async function openMailNotesLink(
   try {
     if (nativeEditorMode) {
       await nativeEditorRequest("/editor/mail-link", { url });
-      setText("native-editor-feedback", "Mail-Link wird an Outlook übergeben …");
+      setNativeEditorFeedback(uiText("outlook.mail-link-wird-an-outlook-ubergeben"), true);
       return;
     }
     setText(
       "mail-link-status",
-      "Mail wird geöffnet …"
+      uiText("outlook.mail-wird-geoffnet")
     );
 
     const resolved =
@@ -6654,7 +6802,7 @@ async function openMailNotesLink(
     ) {
       await copyMessageIdFallback(
         url,
-        "Mail konnte nicht aufgelöst werden."
+        uiText("outlook.mail-konnte-nicht-aufgelost-werden")
       );
 
       return;
@@ -6692,7 +6840,7 @@ async function openMailNotesLink(
     if (!storedItemId) {
       await copyMessageIdFallback(
         url,
-        "Keine Item-ID vorhanden."
+        uiText("outlook.keine-item-id-vorhanden")
       );
 
       return;
@@ -6794,7 +6942,7 @@ async function openMailNotesLink(
           if (index >= candidates.length) {
             setText(
               "mail-link-status",
-              "Öffnen fehlgeschlagen – Link wurde zur Reparatur vorgemerkt."
+              uiText("outlook.offnen-fehlgeschlagen-link-wurde-zur-reparatur-vorgemerkt")
             );
             fileLog('OPEN_FALLBACK', {
               mailNotesId: (resolved as any).mailNotesId || '',
@@ -6871,7 +7019,7 @@ async function openMailNotesLink(
 
     await copyMessageIdFallback(
       url,
-      "Öffnen wird von Outlook nicht unterstützt."
+      uiText("outlook.offnen-wird-von-outlook-nicht-unterstutzt")
     );
 
   } catch (error) {
@@ -6879,7 +7027,7 @@ async function openMailNotesLink(
 
     await copyMessageIdFallback(
       url,
-      "Öffnen fehlgeschlagen."
+      uiText("outlook.offnen-fehlgeschlagen")
     );
   }
 }
@@ -6902,10 +7050,10 @@ function confirmCrossMailboxWebOpen(
     return Promise.resolve("cancel");
   }
 
-  mailbox.textContent = targetMailboxAddress || "das Zielpostfach";
+  mailbox.textContent = targetMailboxAddress || uiText("outlook.das-zielpostfach");
   suffix.textContent = allowWebBrowser
-    ? " und öffnen Sie den Link erneut – oder öffnen Sie die Mail im Webbrowser."
-    : " und öffnen Sie den Link erneut.";
+    ? uiText("outlook.und-offnen-sie-den-link-erneut-oder")
+    : uiText("outlook.und-offnen-sie-den-link-erneut");
   browserButton.hidden = !allowWebBrowser;
 
   return new Promise<CrossMailboxAction>((resolve) => {
@@ -7007,7 +7155,7 @@ async function refreshPendingOpenNotice(): Promise<void> {
     const subject = (pending.subject || "").toString().trim();
     text.textContent = subject
       ? "„" + subject + "“"
-      : "Die zuvor ausgewählte Mail kann jetzt geöffnet werden.";
+      : uiText("outlook.die-zuvor-ausgewahlte-mail-kann-jetzt-geoffnet");
 
     openButton.onclick = async () => {
       const mailNotesId = pending.mailNotesId.toString();
@@ -7062,27 +7210,27 @@ async function copyCrossMailboxSearchFallback(
     senderAddress: "",
     mailDate: queueMeta.mailDate
   } as RepairQueueItem);
-  const targetLabel = targetMailboxAddress || "dem Zielkonto";
+  const targetLabel = targetMailboxAddress || uiText("outlook.dem-zielkonto");
 
   if (!searchText) {
     setText(
       "mail-link-status",
-      "Mail liegt in " + targetLabel +
-      " – bitte dort in Outlook suchen."
+      uiText("outlook.mail-liegt-in") + targetLabel +
+      uiText("outlook.bitte-dort-in-outlook-suchen")
     );
     return;
   }
 
   try {
     if (!navigator.clipboard) {
-      throw new Error("Clipboard API nicht verfügbar");
+      throw new Error(uiText("outlook.clipboard-api-nicht-verfugbar"));
     }
 
     await navigator.clipboard.writeText(searchText);
     setText(
       "mail-link-status",
-      "Mail liegt in " + targetLabel +
-      " – Outlook-Suchbegriff wurde kopiert."
+      uiText("outlook.mail-liegt-in") + targetLabel +
+      uiText("outlook.outlook-suchbegriff-wurde-kopiert")
     );
 
   } catch (error) {
@@ -7092,7 +7240,7 @@ async function copyCrossMailboxSearchFallback(
     );
     setText(
       "mail-link-status",
-      "Mail liegt in " + targetLabel +
+      uiText("outlook.mail-liegt-in") + targetLabel +
       " – bitte dort nach „" + searchText + "“ suchen."
     );
   }
@@ -7105,7 +7253,7 @@ async function copyMessageIdFallback(
   setText(
     "mail-link-status",
     statusText.replace(
-      " – Message-ID wurde kopiert.",
+      uiText("outlook.message-id-wurde-kopiert"),
       "."
     )
   );
@@ -7209,7 +7357,7 @@ async function getBufferedMailLink(): Promise<string> {
   try {
     setText(
       "mail-link-status",
-      "Gemerkter Mail-Link wird geladen …"
+      uiText("outlook.gemerkter-mail-link-wird-geladen")
     );
 
     const response =
@@ -7230,7 +7378,7 @@ async function getBufferedMailLink(): Promise<string> {
     if (!buffer.found || !buffer.mailNotesId) {
       setText(
         "mail-link-status",
-        "Kein Mail-Link gemerkt."
+        uiText("outlook.kein-mail-link-gemerkt")
       );
 
       return "";
@@ -7245,7 +7393,7 @@ async function getBufferedMailLink(): Promise<string> {
   } catch (error) {
     setText(
       "mail-link-status",
-      "Gemerkter Mail-Link konnte nicht geladen werden."
+      uiText("outlook.gemerkter-mail-link-konnte-nicht-geladen-werden")
     );
 
     console.error(error);
@@ -7305,7 +7453,7 @@ async function deleteLink(
     const saved = await requestAutosave(true);
 
     if (!saved) {
-      throw new Error("Link konnte nicht gespeichert werden.");
+      throw new Error(uiText("outlook.link-konnte-nicht-gespeichert-werden"));
     }
 
     if (
@@ -7317,7 +7465,7 @@ async function deleteLink(
 
     setText(
       "mail-link-status",
-      "Link gelöscht."
+      uiText("outlook.link-geloscht")
     );
 
     window.setTimeout(() => {
@@ -7361,7 +7509,7 @@ async function deleteLink(
 
     setText(
       "mail-link-status",
-      "Löschen konnte nicht gespeichert werden."
+      uiText("outlook.loschen-konnte-nicht-gespeichert-werden")
     );
 
     console.error(error);
@@ -7378,7 +7526,7 @@ function getLinkCaption(
     if (
       lower.startsWith("mailnotes:")
     ) {
-      return "📧 Verknüpfte Mail";
+      return uiText("outlook.verknupfte-mail-2");
     }
 
     if (
@@ -7589,10 +7737,10 @@ async function offerGraphForBrokenLink(targetMailbox: string): Promise<void> {
     if (status.state !== "unknown") return;
 
     const accepted = window.confirm(
-      "Die Mail-Verknüpfung konnte nicht geöffnet werden.\n\n" +
-      "Microsoft Graph kann helfen, verschobene Mails wiederzufinden.\n" +
-      "Graph für " + mailbox + " einmalig einrichten?\n\n" +
-      "OK = Einrichten · Abbrechen = Nicht jetzt (dauerhaft)"
+      uiText("outlook.die-mail-verknupfung-konnte-nicht-geoffnet-werden") +
+      uiText("outlook.microsoft-graph-kann-helfen-verschobene-mails-wiederzufinden") +
+      uiText("outlook.graph-fur") + mailbox + " einmalig einrichten?\n\n" +
+      uiText("outlook.ok-einrichten-abbrechen-nicht-jetzt-dauerhaft")
     );
     const body = new URLSearchParams();
     body.append("mailboxAddress", mailbox);
@@ -7670,9 +7818,9 @@ async function refreshRepairQueueNotice(forceShow = false): Promise<number> {
 
     setText(
       "repair-queue-notice-text",
-      "Die gespeicherte Outlook-Zuordnung dieser Mail ist nicht mehr gültig. " +
-      "Das kann zum Beispiel nach dem Verschieben der Mail passieren. " +
-      "Die betroffene Mail suchen und in einem separaten Fenster öffnen."
+      uiText("outlook.die-gespeicherte-outlook-zuordnung-dieser-mail-ist") +
+      uiText("outlook.das-kann-zum-beispiel-nach-dem-verschieben") +
+      uiText("outlook.die-betroffene-mail-suchen-und-in-einem")
     );
 
     return count;
@@ -7830,7 +7978,7 @@ async function showRepairQueue(): Promise<void> {
 
     const title = document.createElement("div");
     title.className = "repair-item-title";
-    title.textContent = item.subject || "(ohne Betreff)";
+    title.textContent = item.subject || uiText("outlook.ohne-betreff-2");
     row.appendChild(title);
 
     const meta = document.createElement("div");
@@ -7847,15 +7995,15 @@ async function showRepairQueue(): Promise<void> {
 
     const searchButton = document.createElement("button");
     searchButton.type = "button";
-    searchButton.textContent = "Mail suchen und neu zuordnen";
+    searchButton.textContent = uiText("outlook.mail-suchen-und-neu-zuordnen");
 
     const searchText = buildOutlookSearchText(item);
     if (!searchText) {
       searchButton.disabled = true;
-      searchButton.title = "Für diese Mail sind weder Betreff, Absender noch Empfangsdatum gespeichert.";
+      searchButton.title = uiText("outlook.fur-diese-mail-sind-weder-betreff-absender");
       searchFeedback.textContent =
-        "Für diese Mail konnte kein brauchbarer Outlook-Suchtext erzeugt werden. " +
-        "Bitte anhand der angezeigten Angaben manuell suchen und die Mail anschließend in einem eigenen Fenster öffnen.";
+        uiText("outlook.fur-diese-mail-konnte-kein-brauchbarer-outlook") +
+        uiText("outlook.bitte-anhand-der-angezeigten-angaben-manuell-suchen");
       searchFeedback.hidden = false;
     } else {
       // Office.js bietet keine API zum Setzen des Outlook-Suchbereichs.
@@ -7865,7 +8013,7 @@ async function showRepairQueue(): Promise<void> {
       searchInput.readOnly = true;
       searchInput.rows = 2;
       searchInput.value = searchText;
-      searchInput.setAttribute("aria-label", "Outlook-Suchbegriff");
+      searchInput.setAttribute("aria-label", uiText("outlook.outlook-search-query"));
       searchInput.style.width = "100%";
       searchInput.style.boxSizing = "border-box";
       searchInput.style.marginTop = "6px";
@@ -7888,12 +8036,12 @@ async function showRepairQueue(): Promise<void> {
           console.info("Outlook-Suchbegriff: Zwischenablage nicht verfügbar", error);
         }
 
-        searchButton.textContent = "Suchbegriff erneut anzeigen";
+        searchButton.textContent = uiText("outlook.suchbegriff-erneut-anzeigen");
         searchFeedback.textContent =
-          (copied ? "Suchbegriff kopiert. " : "Suchbegriff unten markiert. Mit Strg+C (Windows) bzw. Cmd+C (Mac) kopieren. ") +
-          "In Outlook im Suchfeld einfügen und als Suchbereich „Alle Postfächer“ wählen. " +
-          "Die gefundene Mail in einem eigenen Fenster öffnen; MailNotes ordnet sie dann automatisch neu zu. " +
-          "Der Suchbereich lässt sich über Office.js derzeit nicht automatisch umschalten.";
+          (copied ? uiText("outlook.suchbegriff-kopiert") : uiText("outlook.suchbegriff-unten-markiert-mit-strg-c-windows")) +
+          uiText("outlook.in-outlook-im-suchfeld-einfugen-und-als") +
+          uiText("outlook.die-gefundene-mail-in-einem-eigenen-fenster") +
+          uiText("outlook.der-suchbereich-lasst-sich-uber-office-js");
       };
       actions.appendChild(searchInput);
     }
@@ -7901,12 +8049,12 @@ async function showRepairQueue(): Promise<void> {
 
     const deleteButton = document.createElement("button");
     deleteButton.type = "button";
-    deleteButton.textContent = "MailNotes-Eintrag löschen …";
+    deleteButton.textContent = uiText("outlook.mailnotes-eintrag-loschen");
     deleteButton.onclick = async () => {
       const confirmed = await confirmNoteDeletion(
-        "MailNotes-Eintrag wirklich löschen?",
-        "MailNotes kann nicht sicher feststellen, ob die Outlook-Mail gelöscht oder nur verschoben wurde. " +
-        "Lösche den Eintrag nur, wenn Du ihn nicht mehr benötigst. " + NOTE_DELETION_DESCRIPTION
+        uiText("outlook.mailnotes-eintrag-wirklich-loschen"),
+        uiText("outlook.mailnotes-kann-nicht-sicher-feststellen-ob-die") +
+        uiText("outlook.losche-den-eintrag-nur-wenn-du-ihn") + NOTE_DELETION_DESCRIPTION
       );
       if (!confirmed) return;
 
@@ -7937,7 +8085,7 @@ async function showRepairQueue(): Promise<void> {
         await refreshRepairQueueNotice(false);
       } catch (error) {
         console.error("MailNotes-Eintrag konnte nicht gelöscht werden:", error);
-        window.alert("Der MailNotes-Eintrag konnte nicht gelöscht werden.");
+        window.alert(uiText("outlook.der-mailnotes-eintrag-konnte-nicht-geloscht-werden"));
         deleteButton.disabled = false;
         searchButton.disabled = false;
       }
@@ -8105,6 +8253,7 @@ function isNoteEditActionTarget(target: EventTarget | null): boolean {
 }
 
 let nativeEditorClosing = false;
+let saveNativeStickyTitle: (() => Promise<boolean>) | undefined;
 async function finishNativeEditor(discard = false): Promise<boolean> {
   if (nativeEditorClosing) return false;
   nativeEditorClosing = true;
@@ -8112,13 +8261,15 @@ async function finishNativeEditor(discard = false): Promise<boolean> {
   const discardButton = document.getElementById("native-editor-discard");
   try {
     if (!discard) {
-      if (!await noteAutoLock.finish() || !await requestAutosave(true)) throw new Error("Die Notiz konnte noch nicht gespeichert werden. Bitte den Fehler beheben oder den lokalen Text sichern.");
+      if (saveNativeStickyTitle && !await saveNativeStickyTitle())
+        throw new Error(feedback?.textContent || uiText("outlook.der-titel-konnte-nicht-gespeichert-werden"));
+      if (!await noteAutoLock.finish() || !await requestAutosave(true)) throw new Error(uiText("outlook.die-notiz-konnte-noch-nicht-gespeichert-werden"));
       await noteHistory.leave();
     }
     await nativeEditorRequest("/editor/close", {});
     return true;
   } catch (error) {
-    if (feedback) feedback.textContent = error instanceof Error ? error.message : String(error);
+    setNativeEditorFeedback(error instanceof Error ? error.message : String(error));
     if (discardButton) discardButton.hidden = false;
     return false;
   } finally { nativeEditorClosing = false; }
@@ -8127,13 +8278,13 @@ async function initializeNativeEditorRuntime(): Promise<void> {
   const footer = document.getElementById("native-editor-footer");if (footer) footer.hidden = false;
   const button = document.getElementById("btn-note-editor") as HTMLButtonElement | null;
   if (button) {
-    button.hidden = false;button.disabled = false;button.title = "Großen Editor schließen";button.setAttribute("aria-label", button.title);
+    button.hidden = false;button.disabled = false;button.title = uiText("outlook.grossen-editor-schliessen");button.setAttribute("aria-label", button.title);
     button.innerHTML = '<svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 8h5V3M21 8h-5V3M16 21v-5h5M8 21v-5H3"/></svg>';
     button.onclick = () => { void finishNativeEditor(); };
   }
   if (nativeEditorInitialState?.editedBeforeOpen) noteAutoLock.changed();
   document.getElementById("native-editor-discard")?.addEventListener("click", async () => {
-    if (await confirmNoteDeletion("Ungespeicherte Änderungen verwerfen?", "Die Änderungen im großen Editor werden verworfen. Der zuletzt gespeicherte Stand bleibt erhalten.")) await finishNativeEditor(true);
+    if (await confirmNoteDeletion(uiText("outlook.ungespeicherte-anderungen-verwerfen"), uiText("outlook.die-anderungen-im-grossen-editor-werden-verworfen"))) await finishNativeEditor(true);
   });
   document.addEventListener("keydown", event => {
     if (event.key === "Escape" && !event.defaultPrevented && !document.querySelector("dialog[open], .confirm-overlay:not([hidden])") && !noteMarkdownLinkDialogOpen && !noteMarkdownImageDialogOpen) { event.preventDefault();void finishNativeEditor(); }
@@ -8143,30 +8294,42 @@ async function initializeNativeEditorRuntime(): Promise<void> {
     if (!nativeStickyId) return;
     const image = event.detail;
     nativeImageQueue = nativeImageQueue.then(async () => {
-      if (!image || !["image/png", "image/jpeg"].includes(image.mediaType) || typeof image.dataBase64 !== "string") throw new Error("Kein PNG- oder JPEG-Bild erhalten.");
+      if (!image || !["image/png", "image/jpeg"].includes(image.mediaType) || typeof image.dataBase64 !== "string") throw new Error(uiText("outlook.kein-png-oder-jpeg-bild-erhalten"));
       const bytes = Uint8Array.from(atob(image.dataBase64), character => character.charCodeAt(0));
       const file = new File([bytes], image.name || "Bild.png", { type: image.mediaType });
       if (nativeImageDialogInsert) { await nativeImageDialogInsert(file);return; }
       const editor = document.getElementById("note-content");if (!editor) return;
-      const target = captureNoteImageTarget(editor);if (!target) throw new Error("Die Notiz ist noch nicht bereit fuer das Bild.");
+      const target = captureNoteImageTarget(editor);if (!target) throw new Error(uiText("outlook.die-notiz-ist-noch-nicht-bereit-fuer"));
       await insertNoteImageFile(file, editor, target);
     }).catch(error => setAutosaveStatus(error.message || String(error)));
   });
   let filesRevision = nativeEditorInitialState?.filesRevision ?? 0, closeRevision = 0, polling = false;
+  let lastFeedback: string | undefined;
   window.setInterval(async () => {
     if (polling) return;polling = true;
     try {
       const state = await nativeEditorRequest("/editor/session");
       refreshStickyState(state);
-      if (state.filesRevision !== filesRevision) { filesRevision = state.filesRevision;await renderFileLinks(itemChangeSequence); }
-      if (state.feedback && document.getElementById("native-editor-discard")?.hidden !== false) setText("native-editor-feedback", state.feedback);
+      if (nativeStickyId && typeof state.modifiedAt === "string")
+        setText("note-modified", formatDate(state.modifiedAt));
+      const filesChanged = state.filesRevision !== filesRevision;
+      if (filesChanged) { filesRevision = state.filesRevision;await renderFileLinks(itemChangeSequence); }
+      if ((state.feedback !== lastFeedback || filesChanged) &&
+          document.getElementById("native-editor-discard")?.hidden !== false) {
+        lastFeedback = state.feedback;
+        if (state.feedback)
+          setNativeEditorFeedback(state.feedback, filesChanged || state.feedback === "Diese Dateien sind bereits verknüpft.");
+      }
       if (state.closeRequested && state.closeRevision > closeRevision) { closeRevision = state.closeRevision;await finishNativeEditor(); }
     } catch (error) {
-      setText("native-editor-feedback", error instanceof Error ? error.message : String(error));
+      setNativeEditorFeedback(error instanceof Error ? error.message : String(error));
       const discard = document.getElementById("native-editor-discard");if (discard) discard.hidden = false;
     } finally { polling = false; }
   }, 600);
-  setupStickyEditor({ close: () => finishNativeEditor(), flush: () => requestAutosave(true), mailId: () => currentMailNotesId,
-    confirmDelete: () => confirmNoteDeletion("Haftnotiz wirklich löschen?", "Diese eigenständige Kopie wird dauerhaft gelöscht. Die ursprüngliche E-Mail-Notiz bleibt erhalten.") });
+  saveNativeStickyTitle = setupStickyEditor({ close: () => finishNativeEditor(), flush: () => requestAutosave(true), mailId: () => currentMailNotesId,
+    confirmDelete: () => confirmNoteDeletion(uiText("outlook.haftnotiz-wirklich-loschen"),
+      nativeEditorInitialState?.sourceMailId === ""
+        ? uiText("outlook.diese-haftnotiz-wird-dauerhaft-geloscht")
+        : uiText("outlook.diese-eigenstandige-kopie-wird-dauerhaft-geloscht-die")) });
   await nativeEditorRequest("/editor/ready", {});
 }

@@ -38,7 +38,7 @@ try {
     const blocks='# Titel\n- [ ] Aufgabe\nNormal\nweiter\n```\nCode\n```\n> Zitat';edit(blocks);applyNoteMarkdownFormat('**');
     assert(text()==='# **Titel**\n- [ ] **Aufgabe**\n**Normal\nweiter**\n```\nCode\n```\n> **Zitat**','formatting must preserve block markers and code: '+text());
     showNoteMarkdownView();assert(view.querySelector('.note-markdown-task-checkbox')&&view.querySelector('code').textContent==='Code','blocks after formatting');
-    const previewText=view.textContent;view.querySelector('.note-markdown-task-checkbox').click();assert(text().includes('- [x] **Aufgabe**'),'task offset after paragraph formatting');
+    const previewText=view.textContent;view.querySelector('.note-markdown-task-checkbox').click();assert(text().includes('- [x] **Aufgabe**'),'task offset after paragraph formatting: '+JSON.stringify(text()));
     edit('*unvollständig\n\nspäter*');showNoteMarkdownView();assert(!view.querySelector('em'),'inline format must not cross blank paragraph boundary');
     edit('[color=red]unvollständig\n\nspäter[/color]');showNoteMarkdownView();assert(!view.querySelector('.note-text-color'),'color must not cross blank paragraph boundary');
     edit('- [ ]');applyNoteTextColor('red');assert(text()==='- [ ]','empty task marker must remain unchanged');

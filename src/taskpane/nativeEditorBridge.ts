@@ -1,7 +1,21 @@
+import { uiText } from "../i18n";
 export const nativeStickyId = new URLSearchParams(window.location.search).get("sticky") || "";
 export const nativeEditorToken = new URLSearchParams(window.location.search).get("nativeEditor") || "";
 export const nativeEditorMode = window.location.pathname.endsWith("/editor.html");
 export let nativeEditorInitialState: any = null;
+let feedbackTimer: number | undefined;
+export function setNativeEditorFeedback(message: string, transient = false): void {
+  const feedback = document.getElementById("native-editor-feedback");
+  if (!feedback) return;
+  window.clearTimeout(feedbackTimer);
+  feedback.textContent = message;
+  if (message && transient) {
+    feedbackTimer = window.setTimeout(() => {
+      if (feedback.textContent === message) feedback.textContent = "";
+    }, 3000);
+  }
+}
+
 export async function nativeEditorRequest(path: string, values?: Record<string, string>): Promise<any> {
   if (nativeStickyId) path = path.replace(/^\/editor\//, "/sticky/");
   const parameters = new URLSearchParams({ ...(nativeStickyId ? { id: nativeStickyId } : {}), ...(nativeEditorToken ? { token: nativeEditorToken } : {}), ...values });
@@ -12,7 +26,7 @@ export async function nativeEditorRequest(path: string, values?: Record<string, 
       headers: { "X-MailNotes-Editor": "1" },signal: controller.signal
     });
     const data = await response.json();
-    if (!response.ok) throw new Error(data.message || "Editor nicht verfügbar (HTTP " + response.status + ").");
+    if (!response.ok) throw new Error(data.message || uiText("nativeEditorBridge.editor-nicht-verfugbar-http", { status: response.status }));
     return data;
   } finally { window.clearTimeout(timer); }
 }
@@ -31,7 +45,18 @@ if (nativeEditorMode) {
   };
   document.addEventListener("mailnotes-select-all", selectNoteText);
   document.addEventListener("keydown", event => {
-    if ((event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === "a" && selectNoteText()) event.preventDefault();
+    if (event.defaultPrevented || event.isComposing || event.metaKey === event.ctrlKey || event.altKey || event.shiftKey) return;
+    const key = event.key.toLowerCase();
+    if (key === "a" && selectNoteText()) {
+      event.preventDefault();
+      return;
+    }
+    const active = document.activeElement;
+    if (!(active instanceof HTMLElement) ||
+        !(active.isContentEditable || active instanceof HTMLTextAreaElement || active instanceof HTMLInputElement)) return;
+    const command = key === "x" ? "cut" : key === "c" ? "copy" : key === "z" ? "undo" : "";
+    if (command && document.execCommand(command)) event.preventDefault();
+    // Paste is delivered by the host so the browser retains clipboard permissions and image data.
   }, true);
 
   const footer = document.getElementById("native-editor-footer");if (footer) footer.hidden = false;
@@ -67,15 +92,15 @@ if (nativeEditorMode) {
     return originalFetch(input, { ...init, headers });
   };
   let ready: Promise<any> | null = null;
-  const failed = (callback?: (result: any) => void) => callback?.({ status: "failed", error: { message: "Diese Outlook-Aktion steht im Taskpane zur Verfügung." } });
+  const failed = (callback?: (result: any) => void) => callback?.({ status: "failed", error: { message: uiText("nativeEditorBridge.diese-outlook-aktion-steht-im-taskpane-zur") } });
   const shim: any = {
     HostType: { Outlook: "Outlook" }, EventType: { ItemChanged: "itemChanged" }, AsyncResultStatus: { Succeeded: "succeeded", Failed: "failed" },
     context: { requirements: { isSetSupported: () => false }, roamingSettings: { get: () => undefined, set: () => {}, saveAsync: failed }, mailbox: {} },
     onReady: (callback: (info: any) => void) => {
       if (!ready) ready = (async () => {
-        if (!nativeEditorToken) throw new Error("Die Editor-Sitzung fehlt. Bitte den Editor im Taskpane öffnen.");
+        if (!nativeEditorToken) throw new Error(uiText("nativeEditorBridge.die-editor-sitzung-fehlt-bitte-den-editor"));
         nativeEditorInitialState = await nativeEditorRequest("/editor/session");
-        if (nativeEditorInitialState.state !== "open" || !nativeEditorInitialState.identity) throw new Error("Die Editor-Sitzung ist bereits geschlossen.");
+        if (nativeEditorInitialState.state !== "open" || !nativeEditorInitialState.identity) throw new Error(uiText("nativeEditorBridge.die-editor-sitzung-ist-bereits-geschlossen"));
         const identity = nativeEditorInitialState.identity;
         shim.context.mailbox = {
           item: { internetMessageId: identity.messageId, itemId: identity.itemId, conversationId: identity.conversationId,
@@ -83,9 +108,9 @@ if (nativeEditorMode) {
             dateTimeCreated: new Date(identity.mailDate), dateTimeModified: new Date(identity.mailDate), dateTimeReceived: new Date(identity.mailDate) },
           userProfile: { emailAddress: identity.mailboxAddress },
           addHandlerAsync: (_type: string, _handler: unknown, complete: (result: any) => void) => complete({ status: "succeeded" }),
-          displayMessageForm: () => { document.getElementById("native-editor-feedback")!.textContent = "Zum Öffnen einer anderen E-Mail bitte das Outlook-Taskpane verwenden."; },
+          displayMessageForm: () => { document.getElementById("native-editor-feedback")!.textContent = uiText("nativeEditorBridge.zum-offnen-einer-anderen-e-mail-bitte"); },
           displayMessageFormAsync: (_id: string, callback: (result: any) => void) => failed(callback),
-          displayNewMessageForm: () => { document.getElementById("native-editor-feedback")!.textContent = "Eine neue E-Mail bitte in Outlook erstellen."; }
+          displayNewMessageForm: () => { document.getElementById("native-editor-feedback")!.textContent = uiText("nativeEditorBridge.eine-neue-e-mail-bitte-in-outlook"); }
         };
         return { host: "Outlook" };
       })();

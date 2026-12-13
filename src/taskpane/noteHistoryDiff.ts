@@ -1,3 +1,4 @@
+import { uiText } from "../i18n";
 export type HistorySnapshot = {
   content: string;
   links: string;
@@ -110,7 +111,7 @@ function appendParts(target: HTMLElement, parts: Part<Unit>[]) {
       changeParent = row;
       if (part.change !== "same") {
         const mark = document.createElement(part.change === "add" ? "ins" : "del");
-        mark.title = part.change === "add" ? "Hinzugefügt" : "Entfernt";row.appendChild(mark);changeParent = mark;
+        mark.title = part.change === "add" ? uiText("noteHistoryDiff.hinzugefugt") : uiText("noteHistoryDiff.entfernt");row.appendChild(mark);changeParent = mark;
       }
       lastChange = part.change;textParent = null;
     }
@@ -174,7 +175,7 @@ export function renderHistoryComparison(target: HTMLElement, before: HistorySnap
     const result = diffHistorySequence(snapshotUnits(before, render, beforeImageUrl, imageKey(before, after)), snapshotUnits(after, render, afterImageUrl, imageKey(after, before)), unit => unit.key);
     appendParts(target, result.parts);changed = result.parts.some(part => part.change !== "same");coarse = result.coarse;
   }
-  changed = appendLinkChanges(target, "Links", links(before.links), links(after.links)) || changed;
-  changed = appendLinkChanges(target, "Dateiverknüpfungen", (before.fileLinks || []).map(file => file.path).sort(), (after.fileLinks || []).map(file => file.path).sort()) || changed;
+  changed = appendLinkChanges(target, uiText("noteHistoryDiff.links"), links(before.links), links(after.links)) || changed;
+  changed = appendLinkChanges(target, uiText("noteHistoryDiff.dateiverknupfungen"), (before.fileLinks || []).map(file => file.path).sort(), (after.fileLinks || []).map(file => file.path).sort()) || changed;
   return { changed, coarse, sourceChanged: before.content !== after.content || before.links !== after.links };
 }

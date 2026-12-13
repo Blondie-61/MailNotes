@@ -2,11 +2,24 @@ const fs=require('fs'),path=require('path'),os=require('os'),http=require('http'
 const root=path.resolve(__dirname,'..');
 (async()=>{const temp=fs.mkdtempSync(path.join(os.tmpdir(),'mn-native-editor-'));let server;
 try {
+ let savedTitle='Neue Haftnotiz', filePickerCalls=0;
+ let attentionRevision=0;
+ let modifiedAt='2026-12-08T08:00:00Z';
  let opacity=100,ghost=false,appearanceWhileExpanded=false;let popupExpanded=false,popupCalls=[];let images=new Map(),imagePickerCalls=0;let inventoryClosed=false,titleAccess=true;let policy={context:{enabled:false,foregroundOnly:true,appId:'',appName:'',titleContains:''},reminderUtc:'',reminderNotifiedUtc:''};let deleted=false,collapsed=false,drags=0,color='mint',topmost=false,originalWrites=0;let ready=false,closed=false,failSave=false,filesRevision=0,files=[],saves=[],revision=1,content='**Basis**',locked=false,mailRequests=[];
+ const sourceTitleTest=process.env.MN_STICKY_SOURCE_TITLE_TEST==='1';
+ const standalone=process.env.MN_STICKY_STANDALONE_TEST==='1';
+ const initialTitle='Ihre Testversion wird am 28. Februar ablaufen';
+ if(standalone)content='';
  const identity={mailNotesId:'note-A',messageId:'<native@example.invalid>',itemId:'stored-item',conversationId:'conv',mailboxAddress:'test@example.invalid',subject:'Editor-Test',senderName:'Test',senderAddress:'sender@example.invalid',mailDate:'2026-12-08T08:00:00Z'};
+ if(sourceTitleTest){identity.subject=initialTitle;policy.reminderUtc='2026-12-09T08:00:00Z';}
+ if(standalone)Object.assign(identity,{messageId:'sticky:note-A',itemId:'',conversationId:'',mailboxAddress:'',subject:initialTitle,senderName:'',senderAddress:''});
  const test=`
+ const standalone=${standalone};
+ const sourceTitleTest=${sourceTitleTest};
+ const initialTitle=${JSON.stringify(initialTitle)};
  const appearanceMode=${Boolean(process.env.MN_STICKY_APPEARANCE_TEST)};
  const imageMode=${Boolean(process.env.MN_STICKY_IMAGES_TEST)};
+ const attentionMode=${process.env.MN_STICKY_ATTENTION_TEST==='1'};
  const policyMode=${Boolean(process.env.MN_STICKY_POLICIES_TEST)};
  const deleteMode=${Boolean(process.env.MN_STICKY_DELETE_TEST)};
  const assert=(v,m)=>{if(!v)throw Error(m)};const pause=ms=>new Promise(r=>setTimeout(r,ms));
@@ -14,18 +27,151 @@ try {
  window.addEventListener('load',async()=>{try{
  await until(async()=>{return(await(await fetch('/test/state')).json()).ready},'sticky not ready');
  assert(document.documentElement.classList.contains('desktop-sticky'),'sticky appearance missing');
+ if(attentionMode){
+   const app=document.getElementById('app');
+   const animate=app.animate.bind(app);
+   let shakes=0;
+   app.animate=(frames,options)=>{
+     assert(options.iterations===3,'attention must run three shake cycles');
+     shakes++;return animate(frames,options);
+   };
+   await fetch('/test/attention');
+   if(window.matchMedia('(prefers-reduced-motion: reduce)').matches){
+     await pause(1400);assert(shakes===0,'reduced motion suppresses the shake');
+   }else{
+     await until(()=>shakes===1,'new attention event must shake the note');
+     await pause(1400);assert(shakes===1,'polling must not replay the same event');
+     await fetch('/test/attention');
+     await until(()=>shakes===2,'second attention event must shake again');
+   }
+   document.getElementById('result').textContent='PASS sticky attention';return;
+ }
+ const headerActions=document.querySelector('.sticky-actions');
+ const closeAction=headerActions.querySelector('button[aria-label^="Schließen"]');
+ assert(headerActions.lastElementChild===closeAction,'close must be rightmost');
+ assert(closeAction.previousElementSibling.classList.contains('sticky-color-wrap'),'color must be directly left of close');
+ const modifiedRow=document.querySelector('.sticky-modified');
+ const expectedModified=new Date('2026-12-08T08:00:00Z').toLocaleString('de-DE',{year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit'}).replace(',','');
+ assert(modifiedRow&&modifiedRow.querySelector('#note-modified').textContent===expectedModified,'last change is shown in local time');
+ if(sourceTitleTest){
+   const reminder=document.querySelector('.sticky-policy-status');
+   const row=modifiedRow.parentElement;
+   assert(reminder&&!reminder.hidden&&reminder.parentElement===row,'both dates share one row');
+   assert(modifiedRow.querySelector('[aria-label="Geändert"] svg'),'last change uses its own labeled icon');
+   const left=modifiedRow.getBoundingClientRect(),right=reminder.getBoundingClientRect();
+   assert(Math.abs((left.top+left.bottom)-(right.top+right.bottom))<1,'dates have the same vertical center');
+   assert(Math.abs(right.right-row.getBoundingClientRect().right)<1,'reminder aligns with the right edge');
+ }
+
+ if(standalone || sourceTitleTest){
+   const titleButton=document.querySelector('.sticky-title-button');
+   const fullTitle=titleButton.querySelector('.sticky-title-full');
+   const titleHeading=titleButton.closest('.note-title-row');
+   const titleEdit=titleHeading.querySelector('.sticky-title-edit');
+   const titleChoice=titleEdit.querySelector('.sticky-title-toggle');
+   const titleInput=titleEdit.querySelector('input');
+   assert(titleEdit.hidden,'wrap icon must be hidden in reading mode');
+   titleHeading.style.width='260px';
+   const titleLine=titleButton.querySelector('.sticky-title-second');
+   assert(getComputedStyle(titleLine).display==='none','one line must be the default');
+   assert(getComputedStyle(titleButton).fontSize==='13px','title must retain the compact 13px size');
+   const nativeMenu=new MouseEvent('contextmenu',{bubbles:true,cancelable:true});
+   titleButton.dispatchEvent(nativeMenu);
+   assert(!nativeMenu.defaultPrevented,'right click must keep the system context menu');
+   titleButton.click();
+   assert(!titleEdit.hidden&&titleChoice.getAttribute('aria-pressed')==='false','wrap icon must appear inactive in edit mode');
+   assert(getComputedStyle(titleInput).fontSize==='13px','editing must use the same title font size');
+   titleChoice.click();
+   titleInput.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true}));
+   await until(()=>!titleLine.hidden&&titleLine.getBoundingClientRect().width>0,'explicit wrapping must show the second line');
+   assert(Math.abs(titleLine.getBoundingClientRect().width-titleHeading.getBoundingClientRect().width)<1,'second line must use the whole header width');
+   assert(getComputedStyle(titleLine).textOverflow==='ellipsis'&&getComputedStyle(titleLine).whiteSpace==='nowrap','overflow must be limited to two title lines');
+   assert(localStorage.getItem('mailnotes-title-two-lines:test-sticky')==='1','two-line preference must be stored per note');
+   titleButton.click();
+   titleChoice.click();
+   titleInput.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true}));
+   assert(titleEdit.hidden&&getComputedStyle(titleLine).display==='none','switching back restores one line');
+   assert(localStorage.getItem('mailnotes-title-two-lines:test-sticky')===null,'one line restores the default preference');
+   titleHeading.style.width='';
+
+   if(sourceTitleTest){
+     assert(document.querySelector('[aria-label="Mail öffnen"]'),'mail action must remain visible for mail-linked notes');
+     document.getElementById('result').textContent='PASS title layout on mail-linked sticky';
+     return;
+   }
+ }
+ if(standalone){
+   assert(!document.querySelector('[aria-label="Mail öffnen"]'),'free sticky must not offer source mail');
+   const preview=document.getElementById('note-markdown-view');
+   preview.focus();
+   const pasteKey=new KeyboardEvent('keydown',{key:'v',ctrlKey:true,bubbles:true,cancelable:true});
+   preview.dispatchEvent(pasteKey);
+   assert(document.activeElement.id==='note-content'&&!pasteKey.defaultPrevented,'Ctrl+V from preview must focus editing and leave paste to the host');
+   const originalCommand=document.execCommand;
+   const commands=[];
+   document.execCommand=command=>{commands.push(command);return true;};
+   try {
+     for(const [key, modifiers] of [['x',{ctrlKey:true}], ['c',{metaKey:true}], ['z',{ctrlKey:true}]]){
+       const event=new KeyboardEvent('keydown',{key,...modifiers,bubbles:true,cancelable:true});
+       document.activeElement.dispatchEvent(event);
+       assert(event.defaultPrevented,'handled command must not also run in the host');
+     }
+   } finally { document.execCommand=originalCommand; }
+   assert(commands.join(',')==='cut,copy,undo','text-editing shortcuts must reach the editor');
+   assert(document.execCommand('insertText',false,'Rückgängig-Test'),'must insert an undoable edit');
+   const undoKey=new KeyboardEvent('keydown',{key:'z',ctrlKey:true,bubbles:true,cancelable:true});
+   document.activeElement.dispatchEvent(undoKey);
+   assert(undoKey.defaultPrevented&&!document.activeElement.textContent.includes('Rückgängig-Test'),'Ctrl+Z must undo text entry');
+
+
+   document.querySelector('[aria-label="Dateien verknüpfen"]').click();
+   await until(()=>document.getElementById('file-links-list').textContent.includes('Referenz.pdf'),'selected file must appear in the free sticky');
+   const titleButton=document.querySelector('.sticky-title-button');
+   const fullTitle=titleButton.querySelector('.sticky-title-full');
+   titleButton.click();
+   const titleInput=document.querySelector('.sticky-title-input');
+   assert(getComputedStyle(titleInput).backgroundColor==='rgba(0, 0, 0, 0)','title input must be transparent');
+   titleInput.value='Verworfen';
+   titleInput.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true}));
+   assert(fullTitle.textContent===initialTitle&&titleInput.closest('.sticky-title-edit').hidden,'Escape must cancel title editing');
+   titleButton.click();
+   titleInput.value='  Wochenplan  ';
+   document.getElementById('note-markdown-view').focus();
+   await until(()=>fullTitle.textContent==='Wochenplan'&&titleInput.closest('.sticky-title-edit').hidden,'leaving the title must save it');
+   assert((await(await fetch('/test/state')).json()).savedTitle==='Wochenplan','new title was not written to the agent');
+   document.getElementById('note-markdown-view').dispatchEvent(new MouseEvent('click',{bubbles:true,detail:1}));
+   const editor=document.getElementById('note-content');
+   editor.textContent='Meine freie Notiz';
+   editor.dispatchEvent(new InputEvent('input',{bubbles:true,inputType:'insertText'}));
+   await until(async()=>{const state=await(await fetch('/test/state')).json();return state.content==='Meine freie Notiz'&&!state.originalWrites&&!state.mailRequests.length},'free sticky did not save locally');
+   await until(()=>document.getElementById('note-modified').textContent.includes('10.12.2026'),'last change updates after save');
+   const saveStatus=document.getElementById('autosave-status');
+   const nativeFooter=document.getElementById('native-editor-footer');
+   await until(()=>saveStatus.textContent==='Gespeichert','save confirmation is visible after save');
+   await pause(2600);
+   assert(saveStatus.textContent==='Gespeichert','save confirmation should remain for three seconds');
+   await until(()=>!saveStatus.textContent&&getComputedStyle(nativeFooter).display==='none','three-second confirmation must release the footer');
+
+   titleButton.click();
+   titleInput.value='Titel beim Ausblenden';
+   document.querySelector('.sticky-actions button[aria-label^="Schließen"]').click();
+   await until(async()=>{return(await(await fetch('/test/state')).json()).closed},'free sticky did not close');
+   assert((await(await fetch('/test/state')).json()).savedTitle==='Titel beim Ausblenden','hide must save the pending title before closing');
+   document.getElementById('result').textContent='PASS standalone sticky without Outlook';
+   return;
+ }
  await until(()=>document.getElementById('file-links-list').textContent.includes('Reference.pdf'),'copied file link not displayed');
  const header=document.querySelector('.note-title-row'),actions=document.querySelector('.sticky-actions');
- // A wake starts with an empty footer; autosave must not shrink the paper later.
+ // The status bar only uses space while a message is present.
  const footer=document.getElementById('native-editor-footer'),saveStatus=document.getElementById('autosave-status'),feedback=document.getElementById('native-editor-feedback');
- saveStatus.textContent='';feedback.textContent='';await pause(30);
+ assert(getComputedStyle(footer).display==='none'&&footer.getBoundingClientRect().height===0,'an idle sticky must give up the entire footer space');
  const paper=document.querySelector('.note-editor-wrap'),paperBefore=paper.getBoundingClientRect();
- saveStatus.textContent='Gespeichert';await pause(30);
- assert(Math.abs(paper.getBoundingClientRect().height-paperBefore.height)<0.5,'autosave status must not shrink the note after wake');
- assert(Math.abs(paper.getBoundingClientRect().width-paperBefore.width)<0.5,'autosave status must not reflow note width');
- saveStatus.textContent='';feedback.textContent='An Outlook übergeben.';await pause(30);
- assert(Math.abs(paper.getBoundingClientRect().height-paperBefore.height)<0.5,'single-line native feedback must not resize the note');
+ saveStatus.textContent='Gespeichert';
+ assert(footer.getBoundingClientRect().height>0&&paper.getBoundingClientRect().height<paperBefore.height,'save status may temporarily use space');
+ saveStatus.textContent='';feedback.textContent='An Outlook übergeben.';
+ assert(footer.getBoundingClientRect().height>0,'native feedback must make the footer visible');
  feedback.textContent='';
+ assert(footer.getBoundingClientRect().height===0&&Math.abs(paper.getBoundingClientRect().height-paperBefore.height)<0.5,'editor must regain all footer space');
 
  if(appearanceMode){
    const current=async()=>await(await fetch('/test/state')).json();
@@ -149,8 +295,7 @@ try {
  assert(getComputedStyle(document.body).overflowY==='hidden','outer scrollbar must be absent');
  assert(document.getElementById('note-markdown-view').getBoundingClientRect().height>100,'scrolling note content has no space');
  assert(actions.querySelector('button[aria-label="Mail öffnen"]').querySelector('svg'),'mail action must be an icon with hint');
- assert(actions.lastElementChild.classList.contains('sticky-color-wrap'),'color must be at far right');
- assert(document.getElementById('file-links-list').getBoundingClientRect().bottom<=document.getElementById('native-editor-footer').getBoundingClientRect().top+1,'footer overlaps copied file link');
+ assert(footer.getBoundingClientRect().height===0,'completed file-link reads must leave the footer hidden');
 
  assert(document.getElementById('note-markdown-view').querySelector('strong')?.textContent==='Basis','copied rich text missing');
  assert(!actions.querySelector('[aria-label*=Löschen]'),'permanent deletion must not be in note header');
@@ -215,12 +360,13 @@ try {
    assert(!(await(await fetch('/test/state')).json()).deleted,'normal click must never delete');
  }
  document.getElementById('result').textContent='PASS sticky page: inherited rich editor, isolated autosave, palette/pin persistence, source mail and safe hide';
- }catch(e){document.getElementById('result').textContent='FAIL '+e.stack;}});`;
+ }catch(e){document.getElementById('result').textContent='FAIL '+e.message+' '+e.stack;}});`;
  server=http.createServer(async(req,res)=>{
   const url=new URL(req.url,'http://localhost');let body='';for await(const chunk of req)body+=chunk;
   let input={};try{input=req.headers['content-type']?.includes('application/json')?JSON.parse(body||'{}'):Object.fromEntries(new URLSearchParams(body))}catch{}
   const reply=(data,status=200)=>{res.writeHead(status,{'Content-Type':'application/json'});res.end(JSON.stringify(data))};
-  if(url.pathname==='/test/state')return reply({ready,closed,saves,content,locked,mailRequests,color,topmost,originalWrites,collapsed,drags,deleted,policy,popupExpanded,popupCalls,images:Object.fromEntries(images),imagePickerCalls,opacity,ghost,appearanceWhileExpanded});
+  if(url.pathname==='/test/attention'){attentionRevision++;return reply({ok:true})}
+  if(url.pathname==='/test/state')return reply({savedTitle,ready,closed,saves,content,locked,mailRequests,color,topmost,originalWrites,collapsed,drags,deleted,policy,popupExpanded,popupCalls,images:Object.fromEntries(images),imagePickerCalls,opacity,ghost,appearanceWhileExpanded});
   if(url.pathname==='/test/ghost-recover'){ghost=false;return reply({ok:true})}
   if(url.pathname==='/test/drop'){filesRevision++;files=[{id:'f1',name:'reference.pdf',path:'/tmp/reference.pdf',platform:'macos',local:true}];return reply({ok:true})}
   if(url.pathname==='/test/fail'){failSave=true;return reply({ok:true})}if(url.pathname==='/test/recover'){failSave=false;return reply({ok:true})}
@@ -241,8 +387,12 @@ try {
   if(url.pathname==='/sticky/drag'){drags++;return reply({ok:true})}
   if(url.pathname==='/sticky/collapse'){collapsed=input.collapsed==='1';return reply({ok:true})}
   if(url.pathname==='/sticky/popup'){popupExpanded=input.expanded==='1';popupCalls.push(popupExpanded);return reply({ok:true})}
-  if(url.pathname==='/sticky/session')return reply({supportsAppearance:true,opacity,ghost,supportsNativeImages:true,supportsPopup:true,popupExpanded,windowWidth:popupExpanded?360:260,windowHeight:popupExpanded?420:120,supportsPolicies:Boolean(process.env.MN_STICKY_POLICIES_TEST),policy,supportsCollapse:true,borderless:true,collapsed,state:closed?'closed':'open',identity,filesRevision,ready,closeRequested:false,closeRevision:0,color,topmost,sourceMailId:'source-id'});
-  if(url.pathname==='/sticky/files')return reply({ok:true,files:[{id:'copy-file',name:'Reference.pdf',path:'/tmp/Reference.pdf',local:true}]});
+  if(url.pathname==='/sticky/title'){savedTitle=input.title;return reply({title:savedTitle});}
+  if(url.pathname==='/sticky/file-picker'){filePickerCalls++;filesRevision++;return reply({ok:true});}
+  if(url.pathname==='/sticky/session')return reply({supportsFileLinkPicker:standalone,supportsTitleEditing:standalone||sourceTitleTest,supportsAppearance:true,opacity,ghost,supportsNativeImages:true,supportsPopup:true,popupExpanded,windowWidth:popupExpanded?360:260,windowHeight:popupExpanded?420:120,supportsPolicies:sourceTitleTest||Boolean(process.env.MN_STICKY_POLICIES_TEST),policy,supportsCollapse:true,borderless:true,collapsed,state:closed?'closed':'open',identity,filesRevision,modifiedAt,attentionRevision,ready,closeRequested:false,closeRevision:0,color,topmost,sourceMailId:standalone?'':'source-id'});
+  if(url.pathname==='/sticky/files')return reply({ok:true,files:standalone
+   ? (filePickerCalls ? [{id:'free-file',name:'Referenz.pdf',path:'/tmp/Referenz.pdf',local:true}] : [])
+   : [{id:'copy-file',name:'Reference.pdf',path:'/tmp/Reference.pdf',local:true}]});
   if(url.pathname==='/sticky/files/check')return reply({ok:true,available:true});
   if(url.pathname==='/sticky/mail'){mailRequests.push('source-id');return reply({ok:true})}
   if(url.pathname==='/sticky/options'){if(input.opacity!==undefined){opacity=Number(input.opacity);ghost=input.ghost==='1';appearanceWhileExpanded=popupExpanded;}if(input.color)color=input.color;if(input.topmost!==undefined)topmost=input.topmost==='1';return reply({ok:true})}
@@ -257,9 +407,9 @@ try {
    saves.push(input);if(failSave)return reply({error:'test_failure'},500);
    if(input.expectedRevision!==revision)return reply({error:'revision_conflict'},409);
    for(const image of input.imageUploads||[])images.set(image.imageId,image);
-   revision++;content=input.content;locked=input.lockAfterSave===true;return reply({saved:true,revision,mailNotesId:'note-A',isLocked:locked});
+   revision++;content=input.content;locked=input.lockAfterSave===true;modifiedAt='2026-12-10T12:00:00Z';return reply({saved:true,revision,mailNotesId:'note-A',isLocked:locked,modifiedAt});
   }
-  if(url.pathname==='/sticky/note')return reply({found:true,mailNotesId:'note-A',revision,content,links:'mailnotes:51cab944-0920-4f5e-a5e7-34672f3a01d1',isLocked:locked,isFavorite:false,images:Array.from(images.values()).map(({imageId,mediaType})=>({imageId,mediaType})),reminderUtc:'',completedUtc:'',createdAt:'2026-12-08T08:00:00Z',modifiedAt:'2026-12-08T08:00:00Z'});
+  if(url.pathname==='/sticky/note')return reply({found:true,mailNotesId:'note-A',revision,content,links:standalone?'':'mailnotes:51cab944-0920-4f5e-a5e7-34672f3a01d1',isLocked:locked,isFavorite:false,images:Array.from(images.values()).map(({imageId,mediaType})=>({imageId,mediaType})),reminderUtc:'',completedUtc:'',createdAt:'2026-12-08T08:00:00Z',modifiedAt});
   if(url.pathname==='/note/lock/settings')return reply({enabled:true});
   if(url.pathname==='/appearance')return reply({iconStyle:'monochrome',updateAvailable:false});
   if(url.pathname==='/versioning')return reply({enabled:false,maxVersionsPerNote:50,retentionDays:365});
@@ -279,6 +429,12 @@ try {
   reply({ok:true});
  });
  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
- console.log(await require(root+'/scripts/run-browser-fixture.cjs')({chrome:'/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',url:'http://127.0.0.1:'+server.address().port+'/editor.html?nativeEditor=session-token&sticky=test-sticky',profile:path.join(temp,'profile'),complete:process.env.MN_STICKY_APPEARANCE_TEST?'PASS sticky appearance':process.env.MN_STICKY_IMAGES_TEST?'PASS sticky images':'PASS sticky page',timeout:25000,screenshot:path.join(temp,'Native-Editor-Test.png')}));
+ const url='http://127.0.0.1:'+server.address().port+'/editor.html?nativeEditor=session-token&sticky=test-sticky';
+ const complete=process.env.MN_STICKY_ATTENTION_TEST==='1'?'PASS sticky attention':sourceTitleTest?'PASS title layout':standalone?'PASS standalone sticky':process.env.MN_STICKY_APPEARANCE_TEST?'PASS sticky appearance':process.env.MN_STICKY_IMAGES_TEST?'PASS sticky images':'PASS sticky page';
+ if(process.env.MN_WEBKIT_FIXTURE){
+   const execFile=require('util').promisify(require('child_process').execFile);
+   try { console.log((await execFile(process.env.MN_WEBKIT_FIXTURE,[url,complete],{timeout:35000})).stdout.trim()); }
+   catch(error) { throw new Error(error.stdout || error.message); }
+ }else console.log(await require(root+'/scripts/run-browser-fixture.cjs')({chrome:'/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',url,profile:path.join(temp,'profile'),complete,timeout:25000,screenshot:path.join(temp,'Native-Editor-Test.png')}));
 } finally {if(server)await new Promise(r=>server.close(r));if(process.env.MN_KEEP_ARTIFACTS)console.log('Fixture artifacts: '+temp);else fs.rmSync(temp,{recursive:true,force:true})}
 })().catch(e=>{console.error(e);process.exitCode=1});

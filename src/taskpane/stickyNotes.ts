@@ -1,9 +1,22 @@
+import { uiText } from "../i18n";
 import { editStickyAppearance } from './stickyAppearance';
 import { setupStickyPolicies, refreshStickyPolicies } from "./stickyPolicies";
 import { stickyColors, applyStickyColor } from "./stickyPalette";
-import { nativeEditorMode, nativeEditorToken, nativeStickyId, nativeEditorInitialState } from "./nativeEditorBridge";
+import { nativeEditorMode, nativeEditorToken, nativeStickyId, nativeEditorInitialState, setNativeEditorFeedback } from "./nativeEditorBridge";
 let foldTarget: boolean | null = null, foldDeadline = 0;
+let attentionRevision = 0;
+let attentionAnimation: Animation | undefined;
 export function refreshStickyState(state: any) {
+  if (nativeStickyId && typeof state.attentionRevision === "number" && state.attentionRevision > attentionRevision) {
+    attentionRevision = state.attentionRevision;
+    if (!window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      attentionAnimation?.cancel();
+      attentionAnimation = document.getElementById("app")?.animate(
+        [0, -6, 6, -5, 5, -3, 3, 0].map(x => ({ transform: `translateX(${x}px)` })),
+        { duration: 520, iterations: 3, easing: "ease-in-out" }
+      );
+    }
+  }
   refreshStickyPolicies(state);
   if (!nativeStickyId || typeof state.collapsed !== "boolean") return;
   if (foldTarget !== null && state.collapsed !== foldTarget && Date.now() < foldDeadline) return;
@@ -18,7 +31,7 @@ export async function stickyRequest(path: string, values?: Record<string, string
     const response = await fetch(agentUrl + path + (method === "GET" ? "?" + params : ""), {
       method, ...(method !== "GET" ? { body: params } : {}), headers: { "X-MailNotes-Sticky": "1" }, signal: controller.signal
     });
-    const data = await response.json();if (!response.ok) throw new Error(data.message || "Haftnotiz nicht verfügbar.");return data;
+    const data = await response.json();if (!response.ok) throw new Error(data.message || uiText("stickyNotes.haftnotiz-nicht-verfugbar"));return data;
   } finally { window.clearTimeout(timer); }
 }
 export function initializeStickyNotes(url: string, openMailLink: (url: string) => Promise<void>) {
@@ -42,17 +55,160 @@ export function setStickySupported(value: boolean) {
     finally { sourcePolling = false; }
   }, 1000);
 }
+function setupStickyTitle(title: HTMLElement, heading: HTMLElement, actions: HTMLElement,
+  status: (message: string) => void) {
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = "sticky-title-button";
+  const full = document.createElement("span");
+  full.className = "sticky-title-full";
+  const first = document.createElement("span");
+  first.className = "sticky-title-first";
+  const second = document.createElement("span");
+  second.className = "sticky-title-second";
+  button.append(full, first, second);
+
+  const preference = "mailnotes-title-two-lines:" + nativeStickyId;
+  let wrapped = localStorage.getItem(preference) === "1";
+  const measure = document.createElement("canvas").getContext("2d");
+  const layout = () => {
+    const reserved = actions.getBoundingClientRect().width + 6;
+    heading.style.setProperty("--sticky-title-reserved", reserved + "px");
+    if (!wrapped || !measure) return;
+    const style = getComputedStyle(button);
+    measure.font = [style.fontStyle, style.fontWeight, style.fontSize, style.fontFamily].join(" ");
+    const width = Math.max(0, heading.getBoundingClientRect().width - reserved);
+    const value = full.textContent || "";
+    const characters = Array.from(value);
+    let prefix = "";
+    for (const character of characters) {
+      if (measure.measureText(prefix + character).width > width) break;
+      prefix += character;
+    }
+    if (prefix.length < value.length && !/\s/.test(value.charAt(prefix.length))) {
+      const lastSpace = prefix.search(/\s+\S*$/);
+      if (lastSpace > 0) prefix = prefix.slice(0, lastSpace);
+    }
+    first.textContent = prefix;
+    second.textContent = value.slice(prefix.length).trimStart();
+    second.hidden = !second.textContent;
+  };
+  const toggle = document.createElement("button");
+  toggle.type = "button";
+  toggle.className = "sticky-title-toggle";
+  toggle.setAttribute("aria-label", uiText("stickyNotes.titel-automatisch-umbrechen"));
+  toggle.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h13a3 3 0 0 1 0 6h-8m3-3-3 3 3 3M4 17h15"/></svg>';
+
+  const applyWrap = () => {
+    heading.classList.toggle("sticky-title-wrapped", wrapped);
+    toggle.setAttribute("aria-pressed", String(wrapped));
+    toggle.title = wrapped ? uiText("stickyNotes.titel-einzeilig-anzeigen") : uiText("stickyNotes.titel-automatisch-umbrechen");
+    layout();
+  };
+  // Keep the text selection while clicking the display option with a mouse.
+  toggle.addEventListener("pointerdown", event => event.preventDefault());
+  toggle.addEventListener("click", () => {
+    wrapped = !wrapped;
+    if (wrapped) localStorage.setItem(preference, "1");
+    else localStorage.removeItem(preference);
+    applyWrap();
+  });
+  const observer = new ResizeObserver(layout);
+  observer.observe(heading);
+  observer.observe(actions);
+  const input = document.createElement("input");
+  input.className = "sticky-title-input";
+  input.type = "text";
+  input.maxLength = 200;
+  input.setAttribute("aria-label", uiText("stickyNotes.titel-der-haftnotiz"));
+  const editor = document.createElement("div");
+  editor.className = "sticky-title-edit";
+  editor.hidden = true;
+  editor.append(input, toggle);
+
+  const showTitle = (value: string) => {
+    full.textContent = value;
+    layout();
+    button.title = uiText("stickyNotes.rename-tooltip", { title: value });
+    button.setAttribute("aria-label", uiText("stickyNotes.rename-label", { title: value }));
+  };
+  showTitle(title.textContent || uiText("stickyNotes.haftnotiz"));
+  title.removeAttribute("title");
+  title.replaceChildren(button, editor);
+  applyWrap();
+
+  const finish = (restoreFocus: boolean) => {
+    editor.hidden = true;
+    button.hidden = false;
+    if (restoreFocus) button.focus({ preventScroll: true });
+  };
+
+  let pending: Promise<boolean> | undefined;
+  const save = (restoreFocus = false): Promise<boolean> => {
+    if (pending) return pending;
+    if (editor.hidden) return Promise.resolve(true);
+    const value = input.value.trim();
+    if (value === full.textContent) {
+      finish(restoreFocus);
+      return Promise.resolve(true);
+    }
+    if (!value) {
+      status(uiText("stickyNotes.bitte-einen-titel-eingeben"));
+      return Promise.resolve(false);
+    }
+    input.readOnly = true;
+    pending = stickyRequest("/sticky/title", { title: value }).then(result => {
+      showTitle(result.title);
+      status("");
+      finish(restoreFocus);
+      return true;
+    }).catch(error => {
+      status(error instanceof Error ? error.message : String(error));
+      return false;
+    }).finally(() => {
+      input.readOnly = false;
+      pending = undefined;
+    });
+    return pending;
+  };
+
+  button.addEventListener("click", event => {
+    if (event.ctrlKey) return;
+    input.value = full.textContent || "";
+    editor.hidden = false;
+    button.hidden = true;
+    input.focus({ preventScroll: true });
+    input.select();
+  });
+
+  editor.addEventListener("focusout", event => {
+    if (event.relatedTarget instanceof Node && editor.contains(event.relatedTarget)) return;
+    void save();
+  });
+  window.addEventListener("blur", () => { void save(); });
+  editor.addEventListener("keydown", event => {
+    if (event.isComposing || (event.key !== "Enter" && event.key !== "Escape")) return;
+    if (event.key === "Enter" && event.target === toggle) return;
+    event.preventDefault();
+    event.stopPropagation();
+    if (pending) return;
+    if (event.key === "Escape") finish(true);
+    else void save(true);
+  });
+  return save;
+}
+
 export function setupStickyEditor(options: { flush: () => Promise<boolean>; mailId: () => string; confirmDelete: () => Promise<boolean>; close: () => Promise<unknown> }) {
   const card = document.getElementById("note-card"), title = document.querySelector<HTMLElement>("#note-card .section-title");
   if (!card || !nativeEditorMode || !supported) return;
+  let saveTitle: (() => Promise<boolean>) | undefined;
   const row = document.createElement("div");row.className = "sticky-actions";
-  const feedback = document.getElementById("native-editor-feedback");
-  const status = (message: string) => { if (feedback) feedback.textContent = message; };
+  const status = setNativeEditorFeedback;
   let color = "white";
   color = applyStickyColor(nativeStickyId ? nativeEditorInitialState.color : color);
   document.documentElement.classList.add(nativeStickyId ? "desktop-sticky" : "sticky-color-preview");
   const palette = document.createElement("div");palette.className = "sticky-palette";palette.hidden = true;palette.setAttribute("role", "menu");
-  const colorButton = document.createElement("button");colorButton.type = "button";colorButton.className = "sticky-color-button";colorButton.title = "Hintergrundfarbe";colorButton.setAttribute("aria-label", "Hintergrundfarbe");colorButton.setAttribute("aria-expanded", "false");
+  const colorButton = document.createElement("button");colorButton.type = "button";colorButton.className = "sticky-color-button";colorButton.title = uiText("stickyNotes.hintergrundfarbe");colorButton.setAttribute("aria-label", uiText("stickyNotes.hintergrundfarbe"));colorButton.setAttribute("aria-expanded", "false");
   const paintPalette = () => { colorButton.style.background = stickyColors.find(c => c.id === color)?.hex || stickyColors[0].hex;for (const b of Array.from(palette.querySelectorAll("button"))) b.setAttribute("aria-checked", String(b.dataset.color === color)); };
   let paletteRestoreCollapsed = false, paletteBusy = false, paletteRestoreSize = false;
   let paletteClosing: Promise<void> | null = null;
@@ -69,7 +225,7 @@ export function setupStickyEditor(options: { flush: () => Promise<boolean>; mail
       if (state.collapsed === collapsed) return;
       await new Promise(resolve => window.setTimeout(resolve, 100));
     }
-    throw new Error("Die Fenstergröße konnte noch nicht geändert werden.");
+    throw new Error(uiText("stickyNotes.die-fenstergrosse-konnte-noch-nicht-geandert-werden"));
     } catch (error) { foldTarget = null;document.documentElement.classList.toggle("sticky-collapsed", before);throw error; }
   };
   const setPopup = async (expanded: boolean) => {
@@ -80,7 +236,7 @@ export function setupStickyEditor(options: { flush: () => Promise<boolean>; mail
       if (state.popupExpanded === expanded) return;
       await new Promise(resolve => window.setTimeout(resolve, 75));
     }
-    throw new Error('Die Fenstergröße konnte noch nicht geändert werden.');
+    throw new Error(uiText("stickyNotes.die-fenstergrosse-konnte-noch-nicht-geandert-werden"));
   };
   const closePalette = (): Promise<void> => {
     if (paletteClosing) return paletteClosing;
@@ -121,19 +277,18 @@ export function setupStickyEditor(options: { flush: () => Promise<boolean>; mail
     const b = document.createElement("button");b.type = "button";b.textContent = label;b.title = title;b.setAttribute("aria-label", title);b.onclick = async event => { if (b.disabled) return;b.disabled = true;try { await closePalette();await action(b, event); } catch (error) { status(error.message); } finally { b.disabled = false; } };row.appendChild(b);return b;
   };
   if (!nativeStickyId) {
-    button("Als Haftnotiz kopieren", async () => {
-      if (!await options.flush()) throw new Error("Bitte zuerst den Speicherfehler beheben.");
+    button(uiText("stickyNotes.als-haftnotiz-kopieren"), async () => {
+      if (!await options.flush()) throw new Error(uiText("stickyNotes.bitte-zuerst-den-speicherfehler-beheben"));
       await stickyRequest("/sticky/create", { mailNotesId: options.mailId(), editorSession: nativeEditorToken, color }, false);
-      status("Eigenständige Haftnotiz erstellt.");
+      status(uiText("stickyNotes.eigenstandige-haftnotiz-erstellt"), true);
     });
   } else {
-    if (title) title.textContent = nativeEditorInitialState.identity.subject || "Haftnotiz";
+    if (title) title.textContent = nativeEditorInitialState.identity.subject || uiText("stickyNotes.haftnotiz");
     const saveStatus = document.getElementById("autosave-status"), footer = document.getElementById("native-editor-footer");
     if (saveStatus && footer) footer.prepend(saveStatus);
-    if (feedback) feedback.textContent = "";
+    status("");
     let topmost = nativeEditorInitialState.topmost === true;
-    const pin = button("↑", async b => { await stickyRequest("/sticky/options", { topmost: topmost ? "0" : "1" });topmost = !topmost;b.setAttribute("aria-pressed", String(topmost)); }, "Immer im Vordergrund");pin.classList.add("sticky-pin");pin.setAttribute("aria-label", "Immer im Vordergrund");pin.setAttribute("aria-pressed", String(topmost));
-    const mail = button("Mail öffnen", async () => { await stickyRequest("/sticky/mail", {});status("An Outlook übergeben.");window.setTimeout(() => { if (feedback?.textContent === "An Outlook übergeben.") feedback.textContent = ""; }, 2500); });
+    const pin = button("↑", async b => { await stickyRequest("/sticky/options", { topmost: topmost ? "0" : "1" });topmost = !topmost;b.setAttribute("aria-pressed", String(topmost)); }, uiText("stickyNotes.immer-im-vordergrund"));pin.classList.add("sticky-pin");pin.setAttribute("aria-label", uiText("stickyNotes.immer-im-vordergrund"));pin.setAttribute("aria-pressed", String(topmost));
     const close = button("×", async (_button, event) => {
       if (event.ctrlKey) {
         // A folded paper is too short for the deletion confirmation.
@@ -143,7 +298,7 @@ export function setupStickyEditor(options: { flush: () => Promise<boolean>; mail
           for (let attempt = 0; attempt < 40; attempt++) {
             const state = await stickyRequest("/sticky/session");refreshStickyState(state);
             if (state.collapsed === false) break;
-            if (attempt === 39) throw new Error("Bitte die Haftnotiz zunächst aufklappen.");
+            if (attempt === 39) throw new Error(uiText("stickyNotes.bitte-die-haftnotiz-zunachst-aufklappen"));
             await new Promise(resolve => window.setTimeout(resolve, 100));
           }
         }
@@ -152,29 +307,27 @@ export function setupStickyEditor(options: { flush: () => Promise<boolean>; mail
         try { confirmed = await options.confirmDelete(); }
         finally { if (nativeEditorInitialState.supportsPopup === true) await setPopup(false); }
         if (!confirmed) return;
-        if (!await options.flush()) throw new Error("Bitte zuerst den Speicherfehler beheben.");
+        if (!await options.flush()) throw new Error(uiText("stickyNotes.bitte-zuerst-den-speicherfehler-beheben"));
         await stickyRequest("/sticky/delete", {});return;
       }
       const closed = await options.close();
       if (closed === false && document.documentElement.classList.contains("sticky-collapsed")) {
         await stickyRequest("/sticky/collapse", { collapsed: "0", height: "36" });
       }
-    }, "Schließen");
+    }, uiText("stickyNotes.schliessen"));
     const icon = (button: HTMLButtonElement, paths: string) => {
       button.classList.add("sticky-icon-button");button.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + paths + '</svg>';
     };
     icon(pin, '<path d="m15 3 6 6-4 1-3 5-2 1-4-4 1-2 5-3z"/><path d="M10 14l-7 7"/>');
-    mail.title = "Mail öffnen (MailNotes-Taskpane im zugehörigen Postfach erforderlich)";
-    icon(mail, '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3 7 9 6 9-6"/>');
     icon(close, '<path d="m6 6 12 12M18 6 6 18"/>');
-    close.title = "Schließen – über das Menü wieder öffnen. Strg+Klick: dauerhaft löschen";close.setAttribute("aria-label", close.title);
+    close.title = uiText("stickyNotes.schliessen-uber-das-menu-wieder-offnen-strg");close.setAttribute("aria-label", close.title);
     // macOS delivers Control-click as contextmenu rather than a normal click.
     close.addEventListener("contextmenu", event => {
       if (!event.ctrlKey) return;
       event.preventDefault();
       if (!close.disabled) void close.onclick?.call(close, event);
     });
-    // Keep the color swatch at the far right of the subject line.
+    // Place the paper color next to the close action.
     const expanded = async (action: () => Promise<void>) => {
       await closePalette();const folded = document.documentElement.classList.contains("sticky-collapsed");
       if (folded) await setFolded(false);
@@ -190,23 +343,55 @@ export function setupStickyEditor(options: { flush: () => Promise<boolean>; mail
     }) : [];
     const appearanceButtons: HTMLButtonElement[] = [];
     if (nativeEditorInitialState.supportsAppearance === true) {
-      const ghost = button("Ghostmode", async () => editStickyAppearance({ request: stickyRequest, expanded, flush: options.flush }), "Deckkraft & Ghostmode");
+      const ghost = button(uiText("stickyNotes.ghostmode"), async () => editStickyAppearance({ request: stickyRequest, expanded, flush: options.flush }), uiText("stickyNotes.deckkraft-ghostmode"));
       icon(ghost, '<path d="M5 21V10a7 7 0 0 1 14 0v11l-3-2-4 2-4-2z"/><path d="M9 10h.01M15 10h.01"/>');
       appearanceButtons.push(ghost);
     }
-    row.append(...policyButtons, ...appearanceButtons, pin, mail, close, colorWrap);
+    row.append(...policyButtons, ...appearanceButtons, pin);
+    if (nativeEditorInitialState.sourceMailId !== "") {
+      const mail = button(uiText("stickyNotes.mail-offnen"), async () => { await stickyRequest("/sticky/mail", {});status(uiText("stickyNotes.an-outlook-ubergeben"), true); });
+      mail.title = uiText("stickyNotes.mail-offnen-mailnotes-taskpane-im-zugehorigen-postfach");
+      icon(mail, '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3 7 9 6 9-6"/>');
+    }
+    if (nativeEditorInitialState.supportsFileLinkPicker === true) {
+      const fileLink = button(uiText("stickyNotes.dateien-verknupfen"), async () => { await stickyRequest("/sticky/file-picker", {}); });
+      icon(fileLink, '<path d="M10 13a5 5 0 0 0 7.1 0l2-2a5 5 0 0 0-7.1-7.1l-1.2 1.2"/><path d="M14 11a5 5 0 0 0-7.1 0l-2 2a5 5 0 0 0 7.1 7.1l1.2-1.2"/>');
+    }
+    row.append(colorWrap, close);
   }
   const heading = document.querySelector("#note-card .note-title-row");if (heading) {
     if (nativeStickyId) {
       heading.append(row);
-      if (title) title.title = title.textContent || "";
+      const modifiedTime = document.getElementById("note-modified");
+      if (modifiedTime?.parentElement) {
+        const modified = modifiedTime.parentElement;
+        modified.classList.add("sticky-modified");
+        modified.title = uiText("stickyNotes.letzte-anderung");
+        const editIcon = document.createElement("span");
+        editIcon.setAttribute("role", "img");
+        editIcon.setAttribute("aria-label", uiText("stickyNotes.geandert"));
+        editIcon.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4H5v16h14v-7M8 9h3M8 13h2M8 17h4M13 14l1-4 6-6 3 3-6 6-4 1zM18 6l3 3"/></svg>';
+        modified.replaceChildren(editIcon, modifiedTime);
+        const dates = document.createElement("div");
+        dates.className = "sticky-dates";
+        const reminder = heading.nextElementSibling;
+        heading.after(dates);
+        dates.append(modified);
+        if (reminder?.classList.contains("sticky-policy-status")) dates.append(reminder);
+      }
+
+      if (title) {
+        if (nativeEditorInitialState.supportsTitleEditing === true)
+          saveTitle = setupStickyTitle(title, heading as HTMLElement, row, status);
+        else title.title = title.textContent || "";
+      }
       refreshStickyState(nativeEditorInitialState);
       if (nativeEditorInitialState.supportsCollapse === true) {
         heading.addEventListener("dblclick", async e => {
-          if ((e.target as Element).closest("button, a, [role=menu]") || foldTarget !== null) return;
+          if ((e.target as Element).closest("button, input, a, [role=menu]") || foldTarget !== null) return;
           e.preventDefault();
           const before = document.documentElement.classList.contains("sticky-collapsed");
-          if (!await options.flush()) { status("Bitte zuerst den Speicherfehler beheben.");return; }
+          if (!await options.flush()) { status(uiText("stickyNotes.bitte-zuerst-den-speicherfehler-beheben"));return; }
           foldTarget = !before;foldDeadline = Date.now() + 5000;
           document.documentElement.classList.toggle("sticky-collapsed", foldTarget);
           const height = Math.max(32, Math.ceil(heading.getBoundingClientRect().bottom + 5));
@@ -219,7 +404,7 @@ export function setupStickyEditor(options: { flush: () => Promise<boolean>; mail
         let origin: { x: number; y: number; id: number } | null = null;
         heading.addEventListener("pointerdown", e => {
           const pointer = e as PointerEvent;
-          if (pointer.button !== 0 || (e.target as Element).closest("button, a, [role=menu]")) return;
+          if (pointer.button !== 0 || (e.target as Element).closest("button, input, a, [role=menu]")) return;
           origin = { x: pointer.clientX, y: pointer.clientY, id: pointer.pointerId };
         });
         document.addEventListener("pointermove", e => {
@@ -229,8 +414,13 @@ export function setupStickyEditor(options: { flush: () => Promise<boolean>; mail
         const stopDrag = () => { origin = null; };
         document.addEventListener("pointerup", stopDrag);document.addEventListener("pointercancel", stopDrag);
       }
-    } else heading.after(row);
+    } else {
+      const close = heading.querySelector("#btn-note-editor");
+      if (close?.parentElement) close.parentElement.append(colorWrap, close);
+      heading.after(row);
+    }
   } else card.prepend(row);
   document.addEventListener("pointerdown", e => { if (!colorWrap.contains(e.target as Node) && !paletteBusy) void closePalette(); });
   document.addEventListener("keydown", e => { if (e.key === "Escape" && !palette.hidden) { e.preventDefault();void closePalette();colorButton.focus(); } }, true);
+  return saveTitle;
 }

@@ -1,3 +1,4 @@
+import { uiText } from "../i18n";
 export class NoteEditorClient {
   private supported = false;
   private stickySupported = false;
@@ -11,7 +12,7 @@ export class NoteEditorClient {
     url: string; context: () => { key: string; mailNotesId: string } | null;
     prepare: () => Promise<boolean>; beforeOpen: () => Promise<void>;
     hasChanges: () => boolean; transferred: () => void; openMailLink: (url: string) => Promise<void>;
-    external: (active: boolean, opening: boolean) => void; reload: () => Promise<void>; notice: (message: string) => void;
+    external: (active: boolean, opening: boolean) => void; reload: () => Promise<void>; notice: (message: string, clearAfterMs?: number) => void;
   }) {}
   initialize() {
     const button = document.getElementById("btn-note-editor");
@@ -44,7 +45,7 @@ export class NoteEditorClient {
   private paint() {
     const button = document.getElementById("btn-note-editor") as HTMLButtonElement | null;
     const active = this.activeForCurrent;
-    if (button) { button.hidden = !this.supported;button.disabled = this.busy || !this.options.context();button.title = active ? (this.token ? "Großen Editor schließen" : "Großen Editor anzeigen") : "Im großen Editor öffnen";if (this.stickySupported) button.title += "; Strg+Klick: als Haftnotiz auf dem Desktop ablegen";button.setAttribute("aria-label", button.title); }
+    if (button) { button.hidden = !this.supported;button.disabled = this.busy || !this.options.context();button.title = active ? (this.token ? uiText("noteEditorClient.grossen-editor-schliessen") : uiText("noteEditorClient.grossen-editor-anzeigen")) : uiText("noteEditorClient.im-grossen-editor-offnen");if (this.stickySupported) button.title += uiText("noteEditorClient.strg-klick-als-haftnotiz-auf-dem-desktop");button.setAttribute("aria-label", button.title); }
     const status = document.getElementById("note-external-editor-status");if (status) status.hidden = !active;
     const externalState = `${active}:${this.busy}`;
     if (externalState !== this.lastExternalState) {
@@ -58,7 +59,7 @@ export class NoteEditorClient {
     try {
       const response = await fetch(this.options.url + path + (method === "GET" ? "?" + parameters : ""), { method,
         headers: { "X-MailNotes-Editor": "1", ...(path.startsWith("/sticky/") ? { "X-MailNotes-Sticky": "1" } : {}) }, ...(method === "GET" ? {} : { body: parameters }), signal: controller.signal });
-      const data = await response.json();if (!response.ok) { const error = new Error(data.message || "Editor nicht verfügbar (HTTP " + response.status + ").");Object.assign(error, { status: response.status, code: data.error });throw error; }
+      const data = await response.json();if (!response.ok) { const error = new Error(data.message || uiText("noteEditorClient.editor-nicht-verfugbar-http", { status: response.status }));Object.assign(error, { status: response.status, code: data.error });throw error; }
       return data;
     } finally { window.clearTimeout(timeout); }
   }
@@ -66,7 +67,7 @@ export class NoteEditorClient {
     if (!this.supported || this.busy) return;
     const initial = this.options.context();if (!initial) return;
     if (copyToDesktop && (!this.stickySupported || this.activeForCurrent)) {
-      this.options.notice("Bitte den großen Editor zuerst schließen, damit der aktuelle Stand gespeichert ist.");return;
+      this.options.notice(uiText("noteEditorClient.bitte-den-grossen-editor-zuerst-schliessen-damit"));return;
     }
     if (!copyToDesktop && this.token && this.mailId === initial.mailNotesId) {
       try { await this.request("/editor/close-request", { token: this.token }); }
@@ -79,7 +80,7 @@ export class NoteEditorClient {
       const current = this.options.context();if (!current || current.key !== initial.key || !current.mailNotesId) return;
       if (copyToDesktop) {
         await this.request("/sticky/create-direct", { mailNotesId: current.mailNotesId, color: "white" });
-        this.options.notice("Eigenständige Haftnotiz auf dem Desktop erstellt.");return;
+        this.options.notice(uiText("noteEditorClient.eigenstandige-haftnotiz-auf-dem-desktop-erstellt"), 3000);return;
       }
       const edited = this.options.hasChanges();await this.options.beforeOpen();
       if (this.options.context()?.key !== current.key) return;
@@ -99,7 +100,7 @@ export class NoteEditorClient {
         this.observe(current.mailNotesId, state.externallyEdited === true);
         if (wasActive && !this.activeForCurrent) {
           if (!this.options.hasChanges()) await this.options.reload();
-          else this.options.notice("Der große Editor wurde geschlossen. Der lokale Entwurf bleibt erhalten; bitte vor dem Neuladen sichern.");
+          else this.options.notice(uiText("noteEditorClient.der-grosse-editor-wurde-geschlossen-der-lokale"));
         }
       } catch { /* A missing status response must not silently release a known edit guard. */ }
       return;
@@ -111,7 +112,7 @@ export class NoteEditorClient {
       if (state.state === "closed" || state.state === "error") {
         this.token = "";this.mailId = "";this.paint();
         if (wasCurrent) await this.options.reload();
-        if (state.state === "error") this.options.notice(state.feedback || "Der große Editor konnte nicht geöffnet werden.");
+        if (state.state === "error") this.options.notice(state.feedback || uiText("noteEditorClient.der-grosse-editor-konnte-nicht-geoffnet-werden"));
       } else {
         this.paint();
         if (state.mailLinkPending) {

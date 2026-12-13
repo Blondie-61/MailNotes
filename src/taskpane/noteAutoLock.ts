@@ -1,3 +1,4 @@
+import { uiText } from "../i18n";
 export class NoteAutoLockClient {
   private supported = false;
   private enabled = false;
@@ -41,8 +42,8 @@ export class NoteAutoLockClient {
       const response = await fetch(this.options.url + "/note/lock/settings", { signal: controller.signal, ...(enabled === undefined ? {} : {
         method: "POST", headers: { "X-MailNotes-Lock": "1" },body: new URLSearchParams({ enabled: enabled ? "1" : "0" })
       }) });
-      if (!response.ok) throw new Error("Automatische Sperre nicht verfügbar (HTTP " + response.status + ").");
-      const data = await response.json();if (typeof data.enabled !== "boolean") throw new Error("Ungültige Antwort zur automatischen Sperre.");
+      if (!response.ok) throw new Error(uiText("noteAutoLock.automatische-sperre-nicht-verfugbar-http", { status: response.status }));
+      const data = await response.json();if (typeof data.enabled !== "boolean") throw new Error(uiText("noteAutoLock.ungultige-antwort-zur-automatischen-sperre"));
       return data.enabled;
     } finally { window.clearTimeout(timer); }
   }
@@ -53,7 +54,7 @@ export class NoteAutoLockClient {
       const enabled = await this.request();
       if (sequence !== this.sequence || !this.supported || this.settingBusy) return;
       this.enabled = enabled;if (!enabled) this.dirtyKey = "";this.paint();this.status("");
-    } catch { if (sequence === this.sequence) this.status("Einstellung konnte nicht geladen werden."); }
+    } catch { if (sequence === this.sequence) this.status(uiText("noteAutoLock.einstellung-konnte-nicht-geladen-werden")); }
   }
   private async toggle() {
     if (!this.supported || this.settingBusy) return;
@@ -64,7 +65,7 @@ export class NoteAutoLockClient {
       const enabled = await this.request(wanted);
       if (sequence !== this.sequence || !this.supported) return;
       this.enabled = enabled;this.dirtyKey = "";this.status("Gespeichert.");
-    } catch { if (sequence === this.sequence) this.status("Einstellung konnte nicht gespeichert werden."); }
+    } catch { if (sequence === this.sequence) this.status(uiText("noteAutoLock.einstellung-konnte-nicht-gespeichert-werden")); }
     finally { this.settingBusy = false;this.paint(); }
   }
   finish(): Promise<boolean> {
@@ -83,7 +84,7 @@ export class NoteAutoLockClient {
         if (saved && this.dirtyKey === key) this.dirtyKey = "";
         complete(saved);
       } catch (error) {
-        this.options.notice(error instanceof Error ? error.message : "Automatisches Sperren fehlgeschlagen.");complete(false);
+        this.options.notice(error instanceof Error ? error.message : uiText("noteAutoLock.automatisches-sperren-fehlgeschlagen"));complete(false);
       } finally { if (this.finishing === pending) this.finishing = null; }
     })();
     return pending;

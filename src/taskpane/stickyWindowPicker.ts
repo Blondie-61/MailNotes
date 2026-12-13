@@ -1,31 +1,32 @@
+import { uiText } from "../i18n";
 type RequestPolicy = (path: string, values?: Record<string, string>, method?: string) => Promise<any>;
 type Target = { appId: string; appName: string; title: string; path: string; windowId: string; titleMatch?: string };
 const key = (t: Target) => JSON.stringify([t.appId, t.path || '', t.path ? '' : t.title || '', t.path || t.title ? '' : t.windowId || '', t.titleMatch || 'exact']);
-const target = (item: any, names: Map<string, string>): Target => ({ appId: item.appId || '', appName: names.get(item.appId) || item.appName || item.appId || 'App', title: item.title || '', path: item.path || '', windowId: item.windowId || '', titleMatch: item.titleMatch || 'exact' });
+const target = (item: any, names: Map<string, string>): Target => ({ appId: item.appId || '', appName: names.get(item.appId) || item.appName || item.appId || uiText("stickyWindowPicker.app"), title: item.title || '', path: item.path || '', windowId: item.windowId || '', titleMatch: item.titleMatch || 'exact' });
 function action(text: string, run: () => void) { const b = document.createElement('button');b.type = 'button';b.textContent = text;b.onclick = run;return b; }
 function check(label: string, input: HTMLInputElement) { const row = document.createElement('label');row.className = 'sticky-window-check';row.append(input, document.createTextNode(label));return row; }
 export function buildWindowPicker(body: HTMLDivElement, actions: HTMLDivElement, finish: () => void, error: (message: string) => void, request: RequestPolicy, identity: Record<string, string>, rule: any, saved?: (state: any) => void): () => void {
   body.classList.add('sticky-window-body');
   const enabled = document.createElement('input');enabled.type = 'checkbox';enabled.checked = rule.enabled === true;enabled.dataset.policy = 'enabled';
   const foreground = document.createElement('input');foreground.type = 'checkbox';foreground.checked = rule.foregroundOnly !== false;foreground.dataset.policy = 'foreground';
-  const query = document.createElement('input');query.type = 'search';query.placeholder = 'App, Fenster oder Pfad suchen …';query.setAttribute('aria-label', 'Fenster suchen');
+  const query = document.createElement('input');query.type = 'search';query.placeholder = uiText("stickyWindowPicker.app-fenster-oder-pfad-suchen");query.setAttribute('aria-label', uiText("stickyWindowPicker.fenster-suchen"));
   const toolbar = document.createElement('div');toolbar.className = 'sticky-window-tools';
   const status = document.createElement('div');status.className = 'sticky-window-status';status.setAttribute('role', 'status');
   const list = document.createElement('div');list.className = 'sticky-window-list';
-  const hint = document.createElement('p');hint.textContent = 'Eines der ausgewählten Fenster muss passen. Pfade werden bevorzugt, sonst App und Titel. Fenster ohne Titel und Pfad gelten nur, solange sie geöffnet sind.';
+  const hint = document.createElement('p');hint.textContent = uiText("stickyWindowPicker.eines-der-ausgewahlten-fenster-muss-passen-pfade");
   const permission = document.createElement('div');permission.className = 'sticky-policy-permission';permission.hidden = true;
-  const explanation = document.createElement('p');explanation.textContent = 'Für die Fensterliste benötigt MailNotes eine Freigabe. Öffne Systemeinstellungen → Datenschutz & Sicherheit → Gerätesteuerung und Datenzugriff (je nach macOS-Version „Bedienungshilfen“) und aktiviere MailNotesAgent.';
+  const explanation = document.createElement('p');explanation.textContent = uiText("stickyWindowPicker.fur-die-fensterliste-benotigt-mailnotes-eine-freigabe");
   let permissionNotice = false;
   const reportError = (message: string) => { permissionNotice = false;error(message); };
-  const grant = action('Freigeben', () => { void request('/sticky/context/access', {}).then(() => { if (!alive) return;permissionNotice = true;error('Bitte MailNotesAgent unter „Datenschutz & Sicherheit → Gerätesteuerung und Datenzugriff“ (bzw. „Bedienungshilfen“) aktivieren und anschließend die Liste aktualisieren.');void load(true); }).catch(e => { if (alive) reportError(e.message); }); });permission.append(explanation, grant);
+  const grant = action(uiText("stickyWindowPicker.freigeben"), () => { void request('/sticky/context/access', {}).then(() => { if (!alive) return;permissionNotice = true;error(uiText("stickyWindowPicker.bitte-mailnotesagent-unter-datenschutz-sicherheit-geratesteuerung-und"));void load(true); }).catch(e => { if (alive) reportError(e.message); }); });permission.append(explanation, grant);
   let alive = true, loading = false, saving = false, loadNumber = 0, fingerprint = '', candidates: Target[] = [], names = new Map<string, string>(), total = 0;
   const selected = new Map<string, Target>();
   for (const value of rule.targets || []) { const t = target(value, names);selected.set(key(t), t); }
   if (!Array.isArray(rule.targets) && (rule.appId || rule.titleContains)) {
-    const t: Target = { appId: rule.appId || '', appName: rule.appName || rule.appId || 'Beliebige App', title: rule.titleContains || '', path: '', windowId: '', titleMatch: 'contains' };selected.set(key(t), t);
+    const t: Target = { appId: rule.appId || '', appName: rule.appName || rule.appId || uiText("stickyWindowPicker.beliebige-app"), title: rule.titleContains || '', path: '', windowId: '', titleMatch: 'contains' };selected.set(key(t), t);
   }
   function updateCount() { status.textContent = `${selected.size} ausgewählt · ${total} Fenster`; }
-  function label(t: Target) { return t.title || (t.path ? t.path.split(/[\\/]/).filter(Boolean).pop() || t.path : 'Fenster ohne Titel'); }
+  function label(t: Target) { return t.title || (t.path ? t.path.split(/[\\/]/).filter(Boolean).pop() || t.path : uiText("stickyWindowPicker.fenster-ohne-titel")); }
   function paint() {
     const filter = query.value.trim().toLocaleLowerCase();list.replaceChildren();
     const groups = new Map<string, { name: string; values: { t: Target; available: boolean }[] }>();
@@ -49,18 +50,18 @@ export function buildWindowPicker(body: HTMLDivElement, actions: HTMLDivElement,
         box.onchange = () => { if (box.checked) { selected.set(key(t), t);enabled.checked = true; }else selected.delete(key(t));updateCount();const count = group.values.filter(v => selected.has(key(v.t))).length;all.checked = count === group.values.length;all.indeterminate = count > 0 && !all.checked; };
         const text = document.createElement('span'), title = document.createElement('span'), detail = document.createElement('small');text.className = 'sticky-window-description';title.className = 'sticky-window-name';
         title.textContent = label(t) + (!t.title && !t.path ? ` · ${index + 1}` : '');
-        detail.textContent = t.path || (t.titleMatch === 'contains' ? (t.title ? 'Bisherige Regel: Titel enthält diesen Text' : 'Bisherige Regel: App im Vordergrund') : t.title ? 'Wiedererkennung über App und Fenstertitel' : 'Nur dieses geöffnete Fenster');
+        detail.textContent = t.path || (t.titleMatch === 'contains' ? (t.title ? uiText("stickyWindowPicker.bisherige-regel-titel-enthalt-diesen-text") : uiText("stickyWindowPicker.bisherige-regel-app-im-vordergrund")) : t.title ? uiText("stickyWindowPicker.wiedererkennung-uber-app-und-fenstertitel") : uiText("stickyWindowPicker.nur-dieses-geoffnete-fenster"));
         detail.title = t.path;text.append(title, detail);
-        if (!available) { const badge = document.createElement('small');badge.className = 'sticky-window-unavailable';badge.textContent = t.titleMatch === 'contains' ? 'Bisherige Zuordnung' : 'Derzeit nicht geöffnet';text.append(badge); }
+        if (!available) { const badge = document.createElement('small');badge.className = 'sticky-window-unavailable';badge.textContent = t.titleMatch === 'contains' ? uiText("stickyWindowPicker.bisherige-zuordnung") : uiText("stickyWindowPicker.derzeit-nicht-geoffnet");text.append(badge); }
         row.append(box, text);section.append(row);
       });
       list.append(section);
     }
-    if (!groups.size) { const empty = document.createElement('p');empty.className = 'sticky-window-empty';empty.textContent = filter ? 'Keine passenden Fenster.' : permission.hidden ? 'Keine Fenster gefunden. Öffne das gewünschte Fenster und aktualisiere die Liste.' : 'Nach der Freigabe kannst Du hier Fenster auswählen.';list.append(empty); }
+    if (!groups.size) { const empty = document.createElement('p');empty.className = 'sticky-window-empty';empty.textContent = filter ? uiText("stickyWindowPicker.keine-passenden-fenster") : permission.hidden ? uiText("stickyWindowPicker.keine-fenster-gefunden-offne-das-gewunschte-fenster") : uiText("stickyWindowPicker.nach-der-freigabe-kannst-du-hier-fenster");list.append(empty); }
   }
   async function load(manual = false) {
     if (!alive || loading || saving) return;loading = true;const number = ++loadNumber;refresh.disabled = true;
-    if (!total) status.textContent = 'Fenster werden gelesen …';
+    if (!total) status.textContent = uiText("stickyWindowPicker.fenster-werden-gelesen");
     try {
       let environment: any;
       for (let attempt = 0; attempt < 8; attempt++) {
@@ -76,14 +77,14 @@ export function buildWindowPicker(body: HTMLDivElement, actions: HTMLDivElement,
       const unique = new Map<string, Target>();for (const value of environment.windows || []) { const t = target(value, names);if (t.appId) unique.set(key(t), t); }
       candidates = Array.from(unique.values());total = (environment.windows || []).length;
       const next = JSON.stringify([candidates, Array.from(names), permission.hidden]);if (next !== fingerprint || manual) { fingerprint = next;paint(); }updateCount();
-      if (environment.titleAccess !== false && !environment.windowsReady) status.textContent = 'Die Fensterliste wird noch aktualisiert. Bitte gleich erneut versuchen.';
+      if (environment.titleAccess !== false && !environment.windowsReady) status.textContent = uiText("stickyWindowPicker.die-fensterliste-wird-noch-aktualisiert-bitte-gleich");
     } catch (e) { if (alive) reportError(e.message); } finally { loading = false;if (alive) refresh.disabled = false; }
   }
-  const refresh = action('Aktualisieren', () => { void load(true); });toolbar.append(query, refresh);query.oninput = paint;
-  body.append(check('Nur bei passendem Fenster anzeigen', enabled), toolbar, status, permission, list, check('Fenster muss im Vordergrund sein', foreground), hint);
-  const cancel = action('Abbrechen', finish), save = action('Speichern', () => { void (async () => {
-    if (saving) return;if (enabled.checked && !selected.size) { reportError('Bitte mindestens ein Fenster auswählen.');return; }
-    if (selected.size > 32) { reportError('Bitte höchstens 32 Fenster auswählen.');return; }
+  const refresh = action(uiText("stickyWindowPicker.aktualisieren"), () => { void load(true); });toolbar.append(query, refresh);query.oninput = paint;
+  body.append(check(uiText("stickyWindowPicker.nur-bei-passendem-fenster-anzeigen"), enabled), toolbar, status, permission, list, check(uiText("stickyWindowPicker.fenster-muss-im-vordergrund-sein"), foreground), hint);
+  const cancel = action(uiText("stickyWindowPicker.abbrechen"), finish), save = action(uiText("stickyWindowPicker.speichern"), () => { void (async () => {
+    if (saving) return;if (enabled.checked && !selected.size) { reportError(uiText("stickyWindowPicker.bitte-mindestens-ein-fenster-auswahlen"));return; }
+    if (selected.size > 32) { reportError(uiText("stickyWindowPicker.bitte-hochstens-32-fenster-auswahlen"));return; }
     saving = true;save.disabled = cancel.disabled = true;list.inert = true;
     try { const context = { enabled: enabled.checked, foregroundOnly: foreground.checked, targets: Array.from(selected.values()) };const result = await request('/sticky/context', { ...identity, context: JSON.stringify(context) });saved?.(result);finish(); }
     catch (e) { reportError(e.message); } finally { saving = false;save.disabled = cancel.disabled = false;list.inert = false; }

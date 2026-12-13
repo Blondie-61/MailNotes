@@ -47,7 +47,7 @@ const tests=`
 }catch(e){document.getElementById('result').textContent='FAIL '+e.stack;}})();`;
 const temp=fs.mkdtempSync(path.join(os.tmpdir(),'mailnotes-autocomplete-'));
 try{
- const js=ts.transpileModule(setup+imagePattern+functions+tests,{compilerOptions:{target:ts.ScriptTarget.ES2020}}).outputText;
+ const js=ts.transpileModule(require("./i18n-test-source.cjs")+setup+imagePattern+functions+tests,{compilerOptions:{target:ts.ScriptTarget.ES2020}}).outputText;
  new (require('vm').Script)(js);
  const file=path.join(temp,'test.html');fs.writeFileSync(file,'<!doctype html><style>#note-content{white-space:pre-wrap}</style><div id="note-content" contenteditable="true"></div><div id="note-markdown-view" hidden></div><div id="note-autocomplete" hidden></div><pre id="result">RUNNING</pre><script>'+js+'</script>');
  const chrome=process.env.MAILNOTES_TEST_CHROME||(process.platform==='darwin'?'/Applications/Google Chrome.app/Contents/MacOS/Google Chrome':process.platform==='win32'?path.join(process.env.PROGRAMFILES||'C:/Program Files','Google/Chrome/Application/chrome.exe'):'google-chrome');

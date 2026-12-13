@@ -15,7 +15,12 @@ try {
  document.getElementById('note-markdown-view');
  assert(getComputedStyle(document.querySelector('.app-header')).display==='none','large mode hides taskpane navigation');
  assert(document.getElementById('note-markdown-view').querySelector('strong')?.textContent==='Basis','same rich preview renders saved text');
+ assert(getComputedStyle(document.getElementById('native-editor-footer')).display==='none','empty Outlook editor footer must be removed');
  document.querySelector('#links-list a.link-open').click();await until(async()=>{const s=await(await fetch('/test/state')).json();return s.mailRequests.length===1},'native mail link not queued');const mailState=await(await fetch('/test/state')).json();assert(mailState.mailRequests[0]==='mailnotes:51cab944-0920-4f5e-a5e7-34672f3a01d1','native link preserves original target for Outlook');
+ await until(()=>getComputedStyle(document.getElementById('native-editor-footer')).display==='none','handoff confirmation must time out and hide the footer');
+ const closeAction=document.getElementById('btn-note-editor');
+ assert(closeAction.parentElement.lastElementChild===closeAction,'large editor close must be rightmost');
+ assert(closeAction.previousElementSibling.classList.contains('sticky-color-wrap'),'large editor color must be directly left of close');
  Array.from(document.querySelectorAll('.sticky-actions button')).find(b=>b.textContent==='Als Haftnotiz kopieren').click();await until(async()=>{return(await(await fetch('/test/state')).json()).copies.length===1},'copy button missing');const copyState=await(await fetch('/test/state')).json();assert(copyState.copies[0].color==='white','new copies must default to white');assert(copyState.copies[0].mailNotesId==='note-A'&&copyState.copies[0].editorSession==='session-token','copy must use saved source and native owner');
  const view=document.getElementById('note-markdown-view'),editor=document.getElementById('note-content');
  view.dispatchEvent(new MouseEvent('click',{bubbles:true,detail:1}));await pause(50);

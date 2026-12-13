@@ -1,5 +1,5 @@
 const fs = require('fs'), os = require('os'), path = require('path'), ts = require('typescript');
-const {execFileSync} = require('child_process');
+const runBrowserFixture = require('./run-browser-fixture.cjs');
 const {pathToFileURL} = require('url');
 const project = path.resolve(__dirname, '..');
 const source = fs.readFileSync(path.join(project, 'src/taskpane/outlook.ts'), 'utf8');
@@ -10,7 +10,7 @@ const functions = names.map(name => {
  if(!node) throw Error('Function missing: '+name);
  return node.getText(ast);
 }).join('\n');
-const html = fs.readFileSync(path.join(project,'src/taskpane/taskpane.html'),'utf8');
+const html = require("./localize-html.cjs")(fs.readFileSync(path.join(project,'src/taskpane/taskpane.html'),'utf8'));
 const section = html.match(/<section class="card search-card">[\s\S]*?<\/section>/)[0];
 const setup = `
 const AgentUrl='https://localhost:48571';
@@ -78,12 +78,10 @@ const tests = `
 }catch(e){document.getElementById('result').textContent='FAIL '+e.stack;}})();
 `;
 const temp=fs.mkdtempSync(path.join(os.tmpdir(),'mailnotes-due-test-'));
-try {
- const js=ts.transpileModule(setup+functions+tests,{compilerOptions:{target:ts.ScriptTarget.ES2020}}).outputText;
+(async()=>{try {
+ const js=ts.transpileModule(require("./i18n-test-source.cjs")+setup+functions+tests,{compilerOptions:{target:ts.ScriptTarget.ES2020}}).outputText;
  const file=path.join(temp,'test.html');fs.writeFileSync(file,'<!doctype html>'+section+'<pre id="result">RUNNING</pre><script>'+js+'</script>');
  const chrome=process.env.MAILNOTES_TEST_CHROME || (process.platform==='darwin'?'/Applications/Google Chrome.app/Contents/MacOS/Google Chrome':process.platform==='win32'?path.join(process.env.PROGRAMFILES||'C:/Program Files','Google/Chrome/Application/chrome.exe'):'google-chrome');
- const dom=execFileSync(chrome,['--headless','--user-data-dir='+path.join(temp,'profile'),'--virtual-time-budget=3000','--dump-dom',pathToFileURL(file).href],{encoding:'utf8',timeout:20000,stdio:['ignore','pipe','pipe']});
- const result=dom.match(/<pre id="result">([\s\S]*?)<\/pre>/)?.[1];
- if(!result?.startsWith('PASS '))throw Error(result||'Browser test did not finish');
+ const result=await runBrowserFixture({chrome,url:pathToFileURL(file).href,profile:path.join(temp,'profile'),complete:'PASS menu counts'});
  console.log(result);
-}finally{fs.rmSync(temp,{recursive:true,force:true});}
+}finally{fs.rmSync(temp,{recursive:true,force:true});}})().catch(error=>{console.error(error);process.exitCode=1;});

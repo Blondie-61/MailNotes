@@ -3,7 +3,7 @@ const run=require('./run-browser-fixture.cjs');
 (async()=>{
 const root=path.resolve(__dirname,'..'),temp=fs.mkdtempSync(path.join(os.tmpdir(),'mn-appearance-'));
 try{
- const source=fs.readFileSync(path.join(root,'src/taskpane/iconAppearance.ts'),'utf8').replace(/\bexport /g,'');
+ const source=fs.readFileSync(path.join(root,'src/taskpane/iconAppearance.ts'),'utf8').replace(/^import .*from "\.\.\/i18n";\r?\n/m, "").replace(/\bexport /g,'');
  const tests=`
  const assert=(v,m)=>{if(!v)throw Error(m)};
  const wait=()=>new Promise(r=>setTimeout(r,20));
@@ -34,7 +34,7 @@ try{
  client.setSupported(false);const count=calls.length;await client.refresh();assert(group.hidden&&calls.length===count,'unsupported backend does not receive preference requests');
  document.getElementById('result').textContent='PASS appearance client: default/old agent, persisted style, guarded POST, stale refresh, save failure, external setting and header logo';
  }catch(e){document.getElementById('result').textContent='FAIL '+e.stack;}})();`;
- const js=ts.transpileModule(source+tests,{compilerOptions:{target:ts.ScriptTarget.ES2020}}).outputText;
+ const js=ts.transpileModule(require("./i18n-test-source.cjs")+source+tests,{compilerOptions:{target:ts.ScriptTarget.ES2020}}).outputText;
  const file=path.join(temp,'test.html');fs.writeFileSync(file,'<!doctype html><meta charset="utf-8"><div id="appearance-settings" hidden><select id="icon-style"><option value="monochrome">Schwarz-Weiß</option><option value="color">Farbe</option></select><div id="icon-style-status"></div></div><img id="mailnotes-logo" src="assets/logo-color.png"><span id="mailnotes-update-badge" hidden title="Ein Update ist verfügbar"></span><pre id="result">RUNNING</pre><script>'+js+'</script>');
  console.log(await run({chrome:'/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',url:pathToFileURL(file).href,profile:path.join(temp,'profile'),complete:'PASS appearance client'}));
 }finally{fs.rmSync(temp,{recursive:true,force:true});}

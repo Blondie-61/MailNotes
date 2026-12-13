@@ -6,6 +6,7 @@ const HtmlWebpackPlugin = require("html-webpack-plugin");
 const webpack = require("webpack");
 const { execFileSync } = require("child_process");
 const mailNotesConfig = require("./mailnotes.config");
+const localizeHtml = require("./scripts/localize-html.cjs");
 
 function getBuildTime() {
   const parts = new Intl.DateTimeFormat("de-DE", {
@@ -119,6 +120,7 @@ module.exports = async (env, options) => {
       { apply(compiler) {
         compiler.hooks.compilation.tap("MailNotesNativeEditor", compilation => {
           HtmlWebpackPlugin.getHooks(compilation).beforeEmit.tap("MailNotesNativeEditor", data => {
+            data.html = localizeHtml(data.html);
             if (data.outputName === "editor.html") data.html = data.html.replace(/<script\b(?=[^>]*appsforoffice\.microsoft\.com)[^>]*>\s*<\/script>/g, "");
             return data;
           });

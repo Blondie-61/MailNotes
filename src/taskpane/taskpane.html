@@ -25,7 +25,7 @@
         <header class="app-header">
             <div class="app-logo">
                 <img id="mailnotes-logo" src="../../assets/logo-color.png" alt="" />
-                <span id="mailnotes-update-badge" class="app-update-badge" hidden title="Ein Update ist verfügbar" role="img" aria-label="Ein Update ist verfügbar"></span>
+                <span id="mailnotes-update-badge" class="app-update-badge" hidden title="@@mailnotes:taskpane.ein-update-ist-verfugbar@@" role="img" aria-label="@@mailnotes:taskpane.ein-update-ist-verfugbar@@"></span>
             </div>
 
             <div class="app-title">
@@ -33,7 +33,7 @@
                 <div
                     id="shl-status"
                     class="shl-status active"
-                    title="MailNotes aktualisiert bekannte verschobene Mails automatisch, solange das Panel geöffnet ist.">
+                    title="@@mailnotes:taskpane.mailnotes-aktualisiert-bekannte-verschobene-mails-automatisch-solange@@">
 
                 </div>
             </div>
@@ -42,75 +42,75 @@
                 id="btn-info"
                 class="info-button"
                 type="button"
-                title="MailNotes-Informationen"
-                aria-label="MailNotes-Informationen anzeigen"
+                title="@@mailnotes:taskpane.mailnotes-informationen@@"
+                aria-label="@@mailnotes:taskpane.mailnotes-informationen-anzeigen@@"
                 aria-expanded="false">
                 i
             </button>
         </header>
 
         <section id="info-card" class="card info-card" hidden>
-            <div class="info-row"><span>Notizen</span><strong id="info-notes">–</strong></div>
-            <div class="info-row"><span>Mail-Links</span><strong id="info-mail-links">–</strong></div>
-            <div class="info-row"><span>Favoriten</span><strong id="info-favorites">–</strong></div>
-            <div class="info-row"><span>Tags</span><strong id="info-tags">–</strong></div>
-            <div class="info-row"><span>Personen</span><strong id="info-persons">–</strong></div>
+            <div class="info-row"><span>@@mailnotes:taskpane.notizen@@</span><strong id="info-notes">–</strong></div>
+            <div class="info-row"><span>@@mailnotes:taskpane.mail-links@@</span><strong id="info-mail-links">–</strong></div>
+            <div class="info-row"><span>@@mailnotes:taskpane.favoriten@@</span><strong id="info-favorites">–</strong></div>
+            <div class="info-row"><span>@@mailnotes:taskpane.tags@@</span><strong id="info-tags">–</strong></div>
+            <div class="info-row"><span>@@mailnotes:taskpane.personen@@</span><strong id="info-persons">–</strong></div>
             <div class="info-separator"></div>
-            <div class="info-row info-version-row"><span>Version</span><strong id="info-version">–</strong></div>
-            <div class="info-row"><span>Add-in-Build</span><strong id="info-build">–</strong></div>
-            <div class="info-row"><span>Commit</span><strong id="info-commit">–</strong></div>
+            <div class="info-row info-version-row"><span>@@mailnotes:taskpane.version@@</span><strong id="info-version">–</strong></div>
+            <div class="info-row"><span>@@mailnotes:taskpane.add-in-build@@</span><strong id="info-build">–</strong></div>
+            <div class="info-row"><span>@@mailnotes:taskpane.commit@@</span><strong id="info-commit">–</strong></div>
       <div class="info-separator"></div>
       <div class="info-database-row">
-        <div class="info-database-label">Datenbank</div>
+        <div class="info-database-label">@@mailnotes:taskpane.datenbank@@</div>
         <div id="info-database-path" class="info-database-path">–</div>
-        <button id="btn-database-path" class="info-database-button" type="button">Pfad ändern …</button>
+        <button id="btn-database-path" class="info-database-button" type="button">@@mailnotes:taskpane.pfad-andern@@</button>
       </div>
       <div class="info-separator"></div>
       <div id="appearance-settings" class="info-category-settings" hidden>
         <div class="info-category-field">
-          <label for="icon-style">Agent-Symbol</label>
-          <select id="icon-style"><option value="monochrome">Schwarz-Weiß</option><option value="color">Farbe</option></select>
+          <label for="icon-style">@@mailnotes:taskpane.agent-symbol@@</label>
+          <select id="icon-style"><option value="monochrome">@@mailnotes:taskpane.schwarz-wei@@</option><option value="color">@@mailnotes:taskpane.farbe@@</option></select>
         </div>
         <div id="icon-style-status" class="info-category-status" role="status"></div>
       </div>
-        <div id="sticky-settings" hidden><button type="button" id="btn-sticky-manager">Haftnotizen …</button><div id="sticky-settings-status" class="info-category-status"></div></div>
+        <div id="sticky-settings" hidden><button type="button" id="btn-sticky-manager">@@mailnotes:taskpane.haftnotizen@@</button><div id="sticky-settings-status" class="info-category-status"></div></div>
       <div id="auto-lock-settings" class="info-category-settings" hidden>
-        <label class="info-category-enabled"><input id="auto-lock-enabled" type="checkbox" /><span>Nach Bearbeitung oder Entsperren automatisch sperren</span></label>
-        <p class="versioning-hint">Sperrt geänderte Notizen beim Verlassen nach erfolgreicher Speicherung. Die Inhalte werden nicht verschlüsselt.</p>
+        <label class="info-category-enabled"><input id="auto-lock-enabled" type="checkbox" /><span>@@mailnotes:taskpane.nach-bearbeitung-oder-entsperren-automatisch-sperren@@</span></label>
+        <p class="versioning-hint">@@mailnotes:taskpane.sperrt-geanderte-notizen-beim-verlassen-nach-erfolgreicher@@</p>
         <div id="auto-lock-status" class="info-category-status" role="status"></div>
       </div>
       <div id="versioning-settings" class="info-category-settings" hidden>
-        <label class="info-category-enabled"><input id="versioning-enabled" type="checkbox" /><span>Versionsverlauf aktivieren</span></label>
-        <p class="versioning-hint">Bewahrt frühere Bearbeitungsstände Deiner Notizen auf.</p>
+        <label class="info-category-enabled"><input id="versioning-enabled" type="checkbox" /><span>@@mailnotes:taskpane.versionsverlauf-aktivieren@@</span></label>
+        <p class="versioning-hint">@@mailnotes:taskpane.bewahrt-fruhere-bearbeitungsstande-deiner-notizen-auf@@</p>
         <div id="versioning-status" role="status"></div>
       </div>
       <div class="info-category-settings">
         <label class="info-category-enabled">
           <input id="category-enabled" type="checkbox" />
-          <span>Bei Notiz Outlook-Kategorie setzen</span>
+          <span>@@mailnotes:taskpane.bei-notiz-outlook-kategorie-setzen@@</span>
         </label>
         <div class="info-category-field">
-          <label for="category-name">Name</label>
+          <label for="category-name">@@mailnotes:taskpane.name@@</label>
           <input id="category-name" type="text" maxlength="64" value="MailNotes" />
         </div>
         <div class="info-category-field">
-          <label for="category-color">Farbe</label>
+          <label for="category-color">@@mailnotes:taskpane.farbe@@</label>
           <select id="category-color">
-            <option value="Preset3">Gelb</option>
-            <option value="Preset1">Orange</option>
-            <option value="Preset0">Rot</option>
-            <option value="Preset4">Grün</option>
-            <option value="Preset5">Türkis</option>
-            <option value="Preset7">Blau</option>
-            <option value="Preset8">Lila</option>
-            <option value="Preset12">Grau</option>
+            <option value="Preset3">@@mailnotes:taskpane.gelb@@</option>
+            <option value="Preset1">@@mailnotes:taskpane.orange@@</option>
+            <option value="Preset0">@@mailnotes:taskpane.rot@@</option>
+            <option value="Preset4">@@mailnotes:taskpane.grun@@</option>
+            <option value="Preset5">@@mailnotes:taskpane.turkis@@</option>
+            <option value="Preset7">@@mailnotes:taskpane.blau@@</option>
+            <option value="Preset8">@@mailnotes:taskpane.lila@@</option>
+            <option value="Preset12">@@mailnotes:taskpane.grau@@</option>
           </select>
         </div>
-        <div class="info-category-help">Die Farbe wird beim erstmaligen Anlegen der Kategorie verwendet. Eine bereits vorhandene Outlook-Kategorie wird nicht verändert.</div>
+        <div class="info-category-help">@@mailnotes:taskpane.die-farbe-wird-beim-erstmaligen-anlegen-der@@</div>
         <div id="category-status" class="info-category-status" aria-live="polite"></div>
       </div>
             <div id="info-status" class="info-status" aria-live="polite"></div>
-            <div class="info-credit">Idea &amp; written by Gerhard Waldhelm © Copyright 2026</div>
+            <div class="info-credit">@@mailnotes:taskpane.idea-amp-written-by-gerhard-waldhelm-copyright@@</div>
         </section>
 
         <section class="card search-card">
@@ -119,30 +119,30 @@
                     id="search-input"
                     class="search-input"
                     type="search"
-                    placeholder="Notizen durchsuchen …"
-                    aria-label="Notizen nach Text, Betreff oder Absender durchsuchen"
+                    placeholder="@@mailnotes:taskpane.notizen-durchsuchen@@"
+                    aria-label="@@mailnotes:taskpane.notizen-nach-text-betreff-oder-absender-durchsuchen@@"
                     autocomplete="off"
                     spellcheck="false" />
-                <button id="btn-clear-search" class="search-clear-button" type="button" title="Suche und Filter leeren" aria-label="Suche und Filter leeren">×</button>
+                <button id="btn-clear-search" class="search-clear-button" type="button" title="@@mailnotes:taskpane.suche-und-filter-leeren@@" aria-label="@@mailnotes:taskpane.suche-und-filter-leeren@@">×</button>
             </div>
-            <div class="search-filter-row" role="group" aria-label="Suchfilter">
-                <button id="btn-favorites" class="favorites-filter-button" type="button" title="Favoriten anzeigen" aria-pressed="false">♥ <span id="favorites-count">0</span></button>
-                <button id="btn-tags" class="tags-filter-button" type="button" title="Tags auswählen" aria-pressed="false" aria-expanded="false"><span id="tags-filter-label">#</span> <span id="tags-count">0</span></button>
-                <button id="btn-due" class="due-filter-button" type="button" title="Wiedervorlagen anzeigen" aria-label="Wiedervorlagen filtern" aria-expanded="false" aria-controls="reminder-filter-panel" aria-pressed="false" hidden><span id="due-filter-icon" aria-hidden="true">↺</span> <span id="due-count">0</span></button>
-                <button id="btn-persons" class="persons-filter-button" type="button" title="Personen auswählen" aria-pressed="false" aria-expanded="false"><span id="persons-filter-label">@</span> <span id="persons-count">0</span></button>
+            <div class="search-filter-row" role="group" aria-label="@@mailnotes:taskpane.suchfilter@@">
+                <button id="btn-favorites" class="favorites-filter-button" type="button" title="@@mailnotes:taskpane.favoriten-anzeigen@@" aria-pressed="false">♥ <span id="favorites-count">0</span></button>
+                <button id="btn-tags" class="tags-filter-button" type="button" title="@@mailnotes:taskpane.tags-auswahlen@@" aria-pressed="false" aria-expanded="false"><span id="tags-filter-label">#</span> <span id="tags-count">0</span></button>
+                <button id="btn-due" class="due-filter-button" type="button" title="@@mailnotes:taskpane.wiedervorlagen-anzeigen@@" aria-label="@@mailnotes:taskpane.wiedervorlagen-filtern@@" aria-expanded="false" aria-controls="reminder-filter-panel" aria-pressed="false" hidden><span id="due-filter-icon" aria-hidden="true">↺</span> <span id="due-count">0</span></button>
+                <button id="btn-persons" class="persons-filter-button" type="button" title="@@mailnotes:taskpane.personen-auswahlen@@" aria-pressed="false" aria-expanded="false"><span id="persons-filter-label">@</span> <span id="persons-count">0</span></button>
             </div>
-            <div id="reminder-filter-panel" class="reminder-filter-panel" role="radiogroup" aria-label="Wiedervorlagen filtern" hidden>
-                <button type="button" data-reminder-filter="off" role="radio" aria-checked="true"><span aria-hidden="true">−</span> Ohne Filter</button>
-                <button type="button" data-reminder-filter="active" role="radio" aria-checked="false"><span aria-hidden="true">↺</span> <span class="reminder-option-label">Alle offenen WVL</span> <span class="reminder-option-count" data-reminder-count="active">(0)</span></button>
-                <button type="button" data-reminder-filter="future" role="radio" aria-checked="false"><span aria-hidden="true">↺</span> <span class="reminder-option-label">Zukünftig</span> <span class="reminder-option-count" data-reminder-count="future">(0)</span></button>
-                <button type="button" data-reminder-filter="due" role="radio" aria-checked="false"><span aria-hidden="true">↺</span> <span class="reminder-option-label">Fällig</span> <span class="reminder-option-count" data-reminder-count="due">(0)</span></button>
-                <button type="button" data-reminder-filter="completed" role="radio" aria-checked="false"><span aria-hidden="true">✓</span> <span class="reminder-option-label">Erledigt</span> <span class="reminder-option-count" data-reminder-count="completed">(–)</span></button>
+            <div id="reminder-filter-panel" class="reminder-filter-panel" role="radiogroup" aria-label="@@mailnotes:taskpane.wiedervorlagen-filtern@@" hidden>
+                <button type="button" data-reminder-filter="off" role="radio" aria-checked="true"><span aria-hidden="true">−</span> @@mailnotes:taskpane.ohne-filter@@</button>
+                <button type="button" data-reminder-filter="active" role="radio" aria-checked="false"><span aria-hidden="true">↺</span> <span class="reminder-option-label">@@mailnotes:taskpane.alle-offenen-wvl@@</span> <span class="reminder-option-count" data-reminder-count="active">(0)</span></button>
+                <button type="button" data-reminder-filter="future" role="radio" aria-checked="false"><span aria-hidden="true">↺</span> <span class="reminder-option-label">@@mailnotes:taskpane.zukunftig@@</span> <span class="reminder-option-count" data-reminder-count="future">(0)</span></button>
+                <button type="button" data-reminder-filter="due" role="radio" aria-checked="false"><span aria-hidden="true">↺</span> <span class="reminder-option-label">@@mailnotes:taskpane.fallig@@</span> <span class="reminder-option-count" data-reminder-count="due">(0)</span></button>
+                <button type="button" data-reminder-filter="completed" role="radio" aria-checked="false"><span aria-hidden="true">✓</span> <span class="reminder-option-label">@@mailnotes:taskpane.erledigt@@</span> <span class="reminder-option-count" data-reminder-count="completed">(–)</span></button>
             </div>
             <div id="reminder-filter-summary" class="reminder-filter-summary"></div>
             <div id="tag-filter-panel" class="tag-filter-panel" hidden></div>
             <div id="person-filter-panel" class="person-filter-panel" hidden></div>
             <div id="reminder-due-notice" class="reminder-due-notice" role="status" aria-live="polite" hidden>
-                <button id="reminder-due-action" class="reminder-due-action" type="button" title="Alle fälligen Wiedervorlagen anzeigen – Suche und andere Filter zurücksetzen"></button>
+                <button id="reminder-due-action" class="reminder-due-action" type="button" title="@@mailnotes:taskpane.alle-falligen-wiedervorlagen-anzeigen-suche-und-andere@@"></button>
             </div>
             <div id="search-status" class="search-status"></div>
             <div id="search-results" class="search-results" hidden></div>
@@ -150,47 +150,47 @@
 
         <section id="pending-open-notice" class="pending-open-notice" hidden>
             <div>
-                <strong>Verknüpfte Mail öffnen?</strong>
+                <strong>@@mailnotes:taskpane.verknupfte-mail-offnen@@</strong>
                 <div id="pending-open-notice-text"></div>
             </div>
-            <button id="btn-pending-open" type="button">Öffnen</button>
-            <button id="btn-discard-pending-open" type="button">Verwerfen</button>
+            <button id="btn-pending-open" type="button">@@mailnotes:taskpane.offnen@@</button>
+            <button id="btn-discard-pending-open" type="button">@@mailnotes:taskpane.verwerfen@@</button>
         </section>
 
         <section id="repair-queue-notice" class="repair-queue-notice" hidden>
             <div>
-                <strong>Diese Mail muss neu zugeordnet werden.</strong>
+                <strong>@@mailnotes:taskpane.diese-mail-muss-neu-zugeordnet-werden@@</strong>
                 <div id="repair-queue-notice-text"></div>
             </div>
-            <button id="btn-open-repair-queue" type="button">Jetzt reparieren</button>
-            <button id="btn-dismiss-repair-queue" type="button">Später</button>
+            <button id="btn-open-repair-queue" type="button">@@mailnotes:taskpane.jetzt-reparieren@@</button>
+            <button id="btn-dismiss-repair-queue" type="button">@@mailnotes:taskpane.spater@@</button>
         </section>
 
         <section id="repair-queue-card" class="card" hidden>
-            <div class="section-title">Mail-Zuordnungen reparieren</div>
-            <div class="repair-top-actions"><button id="btn-close-repair-queue" type="button">Auf später verschieben</button></div>
-            <p class="repair-help">Wenn die Mail noch existiert, suchen Sie sie in Outlook und öffnen Sie sie in einem eigenen Fenster; MailNotes aktualisiert die Zuordnung dann automatisch. Wenn die Mail tatsächlich gelöscht wurde, können Sie den zugehörigen MailNotes-Eintrag nach Bestätigung löschen.</p>
+            <div class="section-title">@@mailnotes:taskpane.mail-zuordnungen-reparieren@@</div>
+            <div class="repair-top-actions"><button id="btn-close-repair-queue" type="button">@@mailnotes:taskpane.auf-spater-verschieben@@</button></div>
+            <p class="repair-help">@@mailnotes:taskpane.wenn-die-mail-noch-existiert-suchen-sie@@</p>
             <div id="repair-queue-list"></div>
         </section>
 
         <section class="card mail-details-card">
 
             <div class="field">
-                <div class="label">Betreff</div>
+                <div class="label">@@mailnotes:taskpane.betreff@@</div>
                 <div id="mail-subject" class="value">–</div>
             </div>
 
             <div class="separator"></div>
 
             <div class="field">
-                <div class="label">Von</div>
+                <div class="label">@@mailnotes:taskpane.von@@</div>
                 <div id="mail-from" class="value">–</div>
             </div>
 
             <div class="separator"></div>
 
             <div class="field">
-                <div class="label">Empfangen</div>
+                <div class="label">@@mailnotes:taskpane.empfangen@@</div>
                 <div id="mail-date" class="value">–</div>
             </div>
 
@@ -199,90 +199,90 @@
         <section id="note-card" class="card">
 
             <div class="note-title-row">
-                <div class="section-title">Notiz</div>
+                <div class="section-title">@@mailnotes:taskpane.notiz@@</div>
                 <div class="note-title-actions">
-                    <button id="btn-note-delete" class="note-delete-button" type="button" title="Notiz löschen" aria-label="Notiz löschen" disabled>
+                    <button id="btn-note-delete" class="note-delete-button" type="button" title="@@mailnotes:taskpane.notiz-loschen@@" aria-label="@@mailnotes:taskpane.notiz-loschen@@" disabled>
                         <svg class="note-delete-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
                             <path d="M4.5 6.5h15M9 6.5V4h6v2.5M6.5 6.5l.8 13h9.4l.8-13M10 10v6M14 10v6" />
                         </svg>
                     </button>
-                    <button id="btn-note-editor" class="note-workflow-button" type="button" title="Im großen Editor öffnen" aria-label="Im großen Editor öffnen" hidden><svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 3H3v5M16 3h5v5M21 16v5h-5M8 21H3v-5"/></svg></button>
-                    <button id="btn-note-history" class="note-workflow-button" type="button" title="Versionsverlauf" aria-label="Versionsverlauf" hidden><svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 11a9 9 0 1 1 2.5 7"/><path d="M3 4v7h7M12 7v5l3 2"/></svg></button>
-                    <button id="btn-note-lock" class="note-workflow-button" type="button" title="Notiz sperren" aria-label="Notiz sperren" aria-pressed="false" hidden></button>
-                    <button id="btn-note-reminder" class="note-workflow-button" type="button" title="Wiedervorlage setzen" aria-label="Wiedervorlage setzen" hidden>↺</button>
-                    <button id="btn-note-completed" class="note-workflow-button" type="button" title="Als erledigt markieren" aria-label="Als erledigt markieren" aria-pressed="false" hidden>✓</button>
-                    <button id="btn-note-favorite" class="note-favorite-button" type="button" title="Als Favorit markieren" aria-label="Als Favorit markieren" aria-pressed="false" disabled>♡</button>
+                    <button id="btn-note-editor" class="note-workflow-button" type="button" title="@@mailnotes:taskpane.im-groen-editor-offnen@@" aria-label="@@mailnotes:taskpane.im-groen-editor-offnen@@" hidden><svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 3H3v5M16 3h5v5M21 16v5h-5M8 21H3v-5"/></svg></button>
+                    <button id="btn-note-history" class="note-workflow-button" type="button" title="@@mailnotes:taskpane.versionsverlauf@@" aria-label="@@mailnotes:taskpane.versionsverlauf@@" hidden><svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 11a9 9 0 1 1 2.5 7"/><path d="M3 4v7h7M12 7v5l3 2"/></svg></button>
+                    <button id="btn-note-lock" class="note-workflow-button" type="button" title="@@mailnotes:taskpane.notiz-sperren@@" aria-label="@@mailnotes:taskpane.notiz-sperren@@" aria-pressed="false" hidden></button>
+                    <button id="btn-note-reminder" class="note-workflow-button" type="button" title="@@mailnotes:taskpane.wiedervorlage-setzen@@" aria-label="@@mailnotes:taskpane.wiedervorlage-setzen@@" hidden>↺</button>
+                    <button id="btn-note-completed" class="note-workflow-button" type="button" title="@@mailnotes:taskpane.als-erledigt-markieren@@" aria-label="@@mailnotes:taskpane.als-erledigt-markieren@@" aria-pressed="false" hidden>✓</button>
+                    <button id="btn-note-favorite" class="note-favorite-button" type="button" title="@@mailnotes:taskpane.als-favorit-markieren@@" aria-label="@@mailnotes:taskpane.als-favorit-markieren@@" aria-pressed="false" disabled>♡</button>
                 </div>
             </div>
 
-            <div id="note-external-editor-status" class="note-editor-notice" hidden>Im großen Editor geöffnet</div>
+            <div id="note-external-editor-status" class="note-editor-notice" hidden>@@mailnotes:taskpane.im-groen-editor-geoffnet@@</div>
             <div id="note-version-label" class="note-version-label" hidden></div>
             <div id="note-workflow-status" class="note-workflow-status" hidden>
                 <button id="note-reminder-entry" type="button" hidden></button>
                 <button id="note-completed-entry" type="button" hidden></button>
             </div>
             <div class="note-editor-wrap">
-                <div id="note-format-toolbar" class="note-format-toolbar" role="toolbar" aria-label="Textformatierung" hidden>
-                    <button type="button" data-md-format="**" title="Fett (Strg+B)" aria-label="Fett"><strong>B</strong></button>
-                    <button type="button" data-md-format="*" title="Kursiv (Strg+I)" aria-label="Kursiv"><em>I</em></button>
-                    <button type="button" data-md-format="++" title="Unterstreichen (Strg+U)" aria-label="Unterstreichen"><u>U</u></button>
-                    <button type="button" data-md-format="~~" title="Durchstreichen (Strg+Shift+X)" aria-label="Durchstreichen"><s>S</s></button>
+                <div id="note-format-toolbar" class="note-format-toolbar" role="toolbar" aria-label="@@mailnotes:taskpane.textformatierung@@" hidden>
+                    <button type="button" data-md-format="**" title="@@mailnotes:taskpane.fett-strg-b@@" aria-label="@@mailnotes:taskpane.fett@@"><strong>B</strong></button>
+                    <button type="button" data-md-format="*" title="@@mailnotes:taskpane.kursiv-strg-i@@" aria-label="@@mailnotes:taskpane.kursiv@@"><em>I</em></button>
+                    <button type="button" data-md-format="++" title="@@mailnotes:taskpane.unterstreichen-strg-u@@" aria-label="@@mailnotes:taskpane.unterstreichen@@"><u>U</u></button>
+                    <button type="button" data-md-format="~~" title="@@mailnotes:taskpane.durchstreichen-strg-shift-x@@" aria-label="@@mailnotes:taskpane.durchstreichen@@"><s>S</s></button>
                     <div class="note-format-color-wrap">
-                        <button type="button" id="note-format-color-toggle" title="Schriftfarbe" aria-label="Schriftfarbe" aria-haspopup="true" aria-expanded="false"><span class="note-format-color-icon">A</span></button>
-                        <div id="note-format-color-menu" class="note-format-color-menu" aria-label="Schriftfarbe" hidden>
-                            <button type="button" data-md-color="default" title="Standardfarbe" aria-label="Standardfarbe" style="--note-swatch:currentColor"><span aria-hidden="true">A</span></button>
-                            <button type="button" data-md-color="gray" title="Grau" aria-label="Grau" style="--note-swatch:#6e6e73"><span aria-hidden="true">A</span></button>
-                            <button type="button" data-md-color="red" title="Rot" aria-label="Rot" style="--note-swatch:#ba3535"><span aria-hidden="true">A</span></button>
-                            <button type="button" data-md-color="orange" title="Orange" aria-label="Orange" style="--note-swatch:#a85b00"><span aria-hidden="true">A</span></button>
-                            <button type="button" data-md-color="green" title="Grün" aria-label="Grün" style="--note-swatch:#218044"><span aria-hidden="true">A</span></button>
-                            <button type="button" data-md-color="teal" title="Türkis" aria-label="Türkis" style="--note-swatch:#087f83"><span aria-hidden="true">A</span></button>
-                            <button type="button" data-md-color="blue" title="Blau" aria-label="Blau" style="--note-swatch:#1769aa"><span aria-hidden="true">A</span></button>
-                            <button type="button" data-md-color="violet" title="Violett" aria-label="Violett" style="--note-swatch:#8051b0"><span aria-hidden="true">A</span></button>
+                        <button type="button" id="note-format-color-toggle" title="@@mailnotes:taskpane.schriftfarbe@@" aria-label="@@mailnotes:taskpane.schriftfarbe@@" aria-haspopup="true" aria-expanded="false"><span class="note-format-color-icon">A</span></button>
+                        <div id="note-format-color-menu" class="note-format-color-menu" aria-label="@@mailnotes:taskpane.schriftfarbe@@" hidden>
+                            <button type="button" data-md-color="default" title="@@mailnotes:taskpane.standardfarbe@@" aria-label="@@mailnotes:taskpane.standardfarbe@@" style="--note-swatch:currentColor"><span aria-hidden="true">A</span></button>
+                            <button type="button" data-md-color="gray" title="@@mailnotes:taskpane.grau@@" aria-label="@@mailnotes:taskpane.grau@@" style="--note-swatch:#6e6e73"><span aria-hidden="true">A</span></button>
+                            <button type="button" data-md-color="red" title="@@mailnotes:taskpane.rot@@" aria-label="@@mailnotes:taskpane.rot@@" style="--note-swatch:#ba3535"><span aria-hidden="true">A</span></button>
+                            <button type="button" data-md-color="orange" title="@@mailnotes:taskpane.orange@@" aria-label="@@mailnotes:taskpane.orange@@" style="--note-swatch:#a85b00"><span aria-hidden="true">A</span></button>
+                            <button type="button" data-md-color="green" title="@@mailnotes:taskpane.grun@@" aria-label="@@mailnotes:taskpane.grun@@" style="--note-swatch:#218044"><span aria-hidden="true">A</span></button>
+                            <button type="button" data-md-color="teal" title="@@mailnotes:taskpane.turkis@@" aria-label="@@mailnotes:taskpane.turkis@@" style="--note-swatch:#087f83"><span aria-hidden="true">A</span></button>
+                            <button type="button" data-md-color="blue" title="@@mailnotes:taskpane.blau@@" aria-label="@@mailnotes:taskpane.blau@@" style="--note-swatch:#1769aa"><span aria-hidden="true">A</span></button>
+                            <button type="button" data-md-color="violet" title="@@mailnotes:taskpane.violett@@" aria-label="@@mailnotes:taskpane.violett@@" style="--note-swatch:#8051b0"><span aria-hidden="true">A</span></button>
                         </div>
                     </div>
                     <span class="note-format-separator" aria-hidden="true"></span>
-                    <button type="button" data-md-code="1" title="Inline-Code" aria-label="Inline-Code">&lt;/&gt;</button>
-                    <button type="button" data-md-link="1" title="Link einfügen (Strg+K)" aria-label="Link einfügen" class="note-format-link-button"><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 13a5 5 0 0 0 7.1 0l2-2a5 5 0 0 0-7.1-7.1l-1.2 1.2"/><path d="M14 11a5 5 0 0 0-7.1 0l-2 2a5 5 0 0 0 7.1 7.1l1.2-1.2"/></svg></button>
+                    <button type="button" data-md-code="1" title="@@mailnotes:taskpane.inline-code@@" aria-label="@@mailnotes:taskpane.inline-code@@">@@mailnotes:taskpane.lt-gt@@</button>
+                    <button type="button" data-md-link="1" title="@@mailnotes:taskpane.link-einfugen-strg-k@@" aria-label="@@mailnotes:taskpane.link-einfugen@@" class="note-format-link-button"><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 13a5 5 0 0 0 7.1 0l2-2a5 5 0 0 0-7.1-7.1l-1.2 1.2"/><path d="M14 11a5 5 0 0 0-7.1 0l-2 2a5 5 0 0 0 7.1 7.1l1.2-1.2"/></svg></button>
                     <span class="note-format-separator" aria-hidden="true"></span>
                     <div class="note-format-heading-wrap">
-                        <button type="button" id="note-format-heading-toggle" title="Schriftgröße und Überschriften" aria-label="Schriftgröße und Überschriften" aria-haspopup="true" aria-expanded="false">H ▾</button>
+                        <button type="button" id="note-format-heading-toggle" title="@@mailnotes:taskpane.schriftgroe-und-uberschriften@@" aria-label="@@mailnotes:taskpane.schriftgroe-und-uberschriften@@" aria-haspopup="true" aria-expanded="false">H ▾</button>
                         <div id="note-format-heading-menu" class="note-format-heading-menu" role="menu" hidden>
-                            <button type="button" data-md-size="tiny" role="menuitem">Sehr klein</button>
-                            <button type="button" data-md-size="small" role="menuitem">Klein</button>
-                            <button type="button" data-md-size="default" role="menuitem">Standard</button>
-                            <button type="button" data-md-block="h1" role="menuitem" title="Überschrift 1">H1</button>
-                            <button type="button" data-md-block="h2" role="menuitem" title="Überschrift 2">H2</button>
-                            <button type="button" data-md-block="h3" role="menuitem" title="Überschrift 3">H3</button>
+                            <button type="button" data-md-size="tiny" role="menuitem">@@mailnotes:taskpane.sehr-klein@@</button>
+                            <button type="button" data-md-size="small" role="menuitem">@@mailnotes:taskpane.klein@@</button>
+                            <button type="button" data-md-size="default" role="menuitem">@@mailnotes:taskpane.standard@@</button>
+                            <button type="button" data-md-block="h1" role="menuitem" title="@@mailnotes:taskpane.uberschrift-1@@">H1</button>
+                            <button type="button" data-md-block="h2" role="menuitem" title="@@mailnotes:taskpane.uberschrift-2@@">H2</button>
+                            <button type="button" data-md-block="h3" role="menuitem" title="@@mailnotes:taskpane.uberschrift-3@@">H3</button>
                         </div>
                     </div>
                     <div class="note-format-heading-wrap">
-                        <button type="button" id="note-format-task-toggle" title="Aufgaben" aria-label="Aufgaben" aria-haspopup="true" aria-expanded="false">☑ ▾</button>
+                        <button type="button" id="note-format-task-toggle" title="@@mailnotes:taskpane.aufgaben@@" aria-label="@@mailnotes:taskpane.aufgaben@@" aria-haspopup="true" aria-expanded="false">☑ ▾</button>
                         <div id="note-format-task-menu" class="note-format-heading-menu" role="menu" hidden>
-                            <button type="button" data-md-task="open" role="menuitem">□ Aufgabe offen</button>
-                            <button type="button" data-md-task="done" role="menuitem">☑ Aufgabe erledigt</button>
+                            <button type="button" data-md-task="open" role="menuitem">@@mailnotes:taskpane.aufgabe-offen@@</button>
+                            <button type="button" data-md-task="done" role="menuitem">@@mailnotes:taskpane.aufgabe-erledigt@@</button>
                         </div>
                     </div>
-                    <button type="button" data-md-escape="1" title="Markdown-Zeichen als Text anzeigen – erneut klicken zum Aufheben" aria-label="Markdown-Zeichen maskieren">\*</button>
-                    <button type="button" data-md-image="1" title="Bild einfügen – Datei oder Zwischenablage" aria-label="Bild einfügen"><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="8" cy="9" r="1.3"/><path d="m4 18 5-5 3 3 4-6 5 7"/></svg></button>
+                    <button type="button" data-md-escape="1" title="@@mailnotes:taskpane.markdown-zeichen-als-text-anzeigen-erneut-klicken@@" aria-label="@@mailnotes:taskpane.markdown-zeichen-maskieren@@">\*</button>
+                    <button type="button" data-md-image="1" title="@@mailnotes:taskpane.bild-einfugen-datei-oder-zwischenablage@@" aria-label="@@mailnotes:taskpane.bild-einfugen@@"><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="8" cy="9" r="1.3"/><path d="m4 18 5-5 3 3 4-6 5 7"/></svg></button>
                     <div class="note-format-heading-wrap">
-                        <button type="button" id="note-format-list-toggle" title="Listen" aria-label="Listen" aria-haspopup="true" aria-expanded="false">•≡ ▾</button>
+                        <button type="button" id="note-format-list-toggle" title="@@mailnotes:taskpane.listen@@" aria-label="@@mailnotes:taskpane.listen@@" aria-haspopup="true" aria-expanded="false">•≡ ▾</button>
                         <div id="note-format-list-menu" class="note-format-heading-menu" role="menu" hidden>
-                            <button type="button" data-md-block="ul" role="menuitem" title="Aufzählung">• Aufzählung</button>
-                            <button type="button" data-md-block="ol" role="menuitem" title="Nummerierte Liste">1. Nummerierung</button>
+                            <button type="button" data-md-block="ul" role="menuitem" title="@@mailnotes:taskpane.aufzahlung@@">@@mailnotes:taskpane.aufzahlung-2@@</button>
+                            <button type="button" data-md-block="ol" role="menuitem" title="@@mailnotes:taskpane.nummerierte-liste@@">@@mailnotes:taskpane.1-nummerierung@@</button>
                         </div>
                     </div>
-                    <button type="button" data-md-block="quote" title="Zitat" aria-label="Zitat">&quot;</button>
-                    <button type="button" data-md-block="codeblock" title="Codeblock (/code)" aria-label="Codeblock">{ }</button>
-                    <button type="button" data-md-block="rule" title="Trennlinie" aria-label="Trennlinie">—</button>
+                    <button type="button" data-md-block="quote" title="@@mailnotes:taskpane.zitat@@" aria-label="@@mailnotes:taskpane.zitat@@">@@mailnotes:taskpane.quot@@</button>
+                    <button type="button" data-md-block="codeblock" title="@@mailnotes:taskpane.codeblock-code@@" aria-label="@@mailnotes:taskpane.codeblock@@">{ }</button>
+                    <button type="button" data-md-block="rule" title="@@mailnotes:taskpane.trennlinie@@" aria-label="@@mailnotes:taskpane.trennlinie@@">—</button>
                 </div>
-                <div id="note-markdown-view" class="note-markdown-view" tabindex="0" title="Klicken zum Bearbeiten"></div>
+                <div id="note-markdown-view" class="note-markdown-view" tabindex="0" title="@@mailnotes:taskpane.klicken-zum-bearbeiten@@"></div>
                 <div
                     id="note-content"
                     class="note-editor"
                     contenteditable="true"
                     role="textbox"
                     aria-multiline="true"
-                    data-placeholder="Für diese E-Mail existiert noch keine Notiz."></div>
+                    data-placeholder="@@mailnotes:taskpane.fur-diese-e-mail-existiert-noch-keine@@"></div>
 
                 <div id="note-autocomplete" class="note-autocomplete" hidden></div>
             </div>
@@ -291,7 +291,7 @@
             <div id="note-persons" class="note-persons" hidden></div>
 
             <div class="section-title links-title">
-                Links
+                @@mailnotes:taskpane.links@@
             </div>
 
             <div class="link-add-row">
@@ -300,7 +300,7 @@
                     id="link-input"
                     class="link-input"
                     type="text"
-                    placeholder="URL eingeben oder gemerkten Mail-Link mit + einfügen"
+                    placeholder="@@mailnotes:taskpane.url-eingeben-oder-gemerkten-mail-link-mit@@"
                     autocapitalize="off"
                     autocorrect="off"
                     spellcheck="false"
@@ -309,7 +309,7 @@
                 <button
                     id="btn-add-link"
                     class="link-add-button"
-                    title="Link oder Datei hinzufügen" aria-label="Link oder Datei hinzufügen"
+                    title="@@mailnotes:taskpane.link-oder-datei-hinzufugen@@" aria-label="@@mailnotes:taskpane.link-oder-datei-hinzufugen@@"
                     aria-haspopup="true" aria-expanded="false" aria-controls="link-add-menu"
                     type="button">
                     +
@@ -318,8 +318,8 @@
             </div>
 
             <div id="link-add-menu" class="link-add-menu" hidden>
-                <button id="btn-link-add-url" type="button">Link einfügen</button>
-                <button id="btn-link-add-file" type="button">Dateien verknüpfen …</button>
+                <button id="btn-link-add-url" type="button">@@mailnotes:taskpane.link-einfugen@@</button>
+                <button id="btn-link-add-file" type="button">@@mailnotes:taskpane.dateien-verknupfen@@</button>
             </div>
             <div id="file-links-feedback" class="file-links-feedback" role="status" hidden></div>
             <div id="file-links-warning" class="file-links-warning" role="status" hidden></div>
@@ -341,7 +341,7 @@
                 hidden>
 
                 <div class="section-title backlinks-title">
-                    Backlinks
+                    @@mailnotes:taskpane.backlinks@@
                 </div>
 
                 <div
@@ -357,7 +357,7 @@
                     id="btn-copy-mail-link"
                     class="mail-link-copy-button"
                     type="button">
-                    Mail-Link merken
+                    @@mailnotes:taskpane.mail-link-merken@@
                 </button>
 
                 <span
@@ -369,12 +369,12 @@
             <div class="note-meta">
                 <div id="autosave-status" class="autosave-status" aria-live="polite"></div>
                 <div>
-                    Erstellt:
+                    @@mailnotes:taskpane.erstellt@@
                     <span id="note-created">–</span>
                 </div>
 
                 <div>
-                    Geändert:
+                    @@mailnotes:taskpane.geandert@@
                     <span id="note-modified">–</span>
                 </div>
             </div>
@@ -383,11 +383,11 @@
 
         <details id="mailnotes-diagnostics" class="card debug-card" hidden>
 
-            <summary>Diagnose</summary>
+            <summary>@@mailnotes:taskpane.diagnose@@</summary>
 
             <div class="field">
                 <div class="label">
-                    Internet Message-ID
+                    @@mailnotes:taskpane.internet-message-id@@
                 </div>
 
                 <div
@@ -399,7 +399,7 @@
 
             <div class="field">
                 <div class="label">
-                    Conversation-ID
+                    @@mailnotes:taskpane.conversation-id@@
                 </div>
 
                 <div
@@ -411,7 +411,7 @@
 
             <div class="field">
                 <div class="label">
-                    Item-ID
+                    @@mailnotes:taskpane.item-id@@
                 </div>
 
                 <div
@@ -425,31 +425,30 @@
 
     </div>
 
-    <div id="native-editor-footer" hidden><span id="native-editor-feedback" role="status">Dateien können direkt in dieses Fenster gezogen werden.</span><button id="native-editor-discard" type="button" hidden>Ohne Speichern schließen</button></div>
+    <div id="native-editor-footer" hidden><span id="native-editor-feedback" role="status"></span><button id="native-editor-discard" type="button" hidden>@@mailnotes:taskpane.ohne-speichern-schlieen@@</button></div>
     <div id="note-delete-confirm" class="confirm-overlay" hidden role="presentation">
         <div class="confirm-dialog" role="dialog" aria-modal="true" aria-labelledby="note-delete-confirm-title" aria-describedby="note-delete-confirm-text">
-            <div id="note-delete-confirm-title" class="confirm-title">Notiz wirklich löschen?</div>
+            <div id="note-delete-confirm-title" class="confirm-title">@@mailnotes:taskpane.notiz-wirklich-loschen@@</div>
             <div id="note-delete-confirm-text" class="confirm-text">
-                Die Notiz und ihre Zuordnungen werden gelöscht.
+                @@mailnotes:taskpane.die-notiz-und-ihre-zuordnungen-werden-geloscht@@
             </div>
             <div class="confirm-actions">
-                <button id="btn-note-delete-cancel" class="confirm-button" type="button">Abbrechen</button>
-                <button id="btn-note-delete-confirm" class="confirm-button confirm-button-primary" type="button">Löschen</button>
+                <button id="btn-note-delete-cancel" class="confirm-button" type="button">@@mailnotes:taskpane.abbrechen@@</button>
+                <button id="btn-note-delete-confirm" class="confirm-button confirm-button-primary" type="button">@@mailnotes:taskpane.loschen@@</button>
             </div>
         </div>
     </div>
 
     <div id="cross-mailbox-open-confirm" class="confirm-overlay" hidden role="presentation">
         <div class="confirm-dialog" role="dialog" aria-modal="true" aria-labelledby="cross-mailbox-open-title" aria-describedby="cross-mailbox-open-text">
-            <div id="cross-mailbox-open-title" class="confirm-title">Mail liegt in einem anderen Postfach</div>
+            <div id="cross-mailbox-open-title" class="confirm-title">@@mailnotes:taskpane.mail-liegt-in-einem-anderen-postfach@@</div>
             <div id="cross-mailbox-open-text" class="confirm-text">
-                Diese Mail kann aus dem aktuellen Postfach nicht direkt geöffnet werden.
-                Wechseln Sie zu <strong id="cross-mailbox-target"></strong><span id="cross-mailbox-open-suffix"> und öffnen Sie den Link erneut – oder öffnen Sie die Mail im Webbrowser.</span>
+                @@mailnotes:taskpane.diese-mail-kann-aus-dem-aktuellen-postfach@@ <strong id="cross-mailbox-target"></strong><span id="cross-mailbox-open-suffix"> @@mailnotes:taskpane.und-offnen-sie-den-link-erneut-oder@@</span>
             </div>
             <div class="confirm-actions">
-                <button id="btn-cross-mailbox-cancel" class="confirm-button" type="button">Abbrechen</button>
-                <button id="btn-cross-mailbox-switch" class="confirm-button confirm-button-primary" type="button">Postfach wechseln</button>
-                <button id="btn-cross-mailbox-browser" class="confirm-button" type="button">Im Webbrowser öffnen</button>
+                <button id="btn-cross-mailbox-cancel" class="confirm-button" type="button">@@mailnotes:taskpane.abbrechen@@</button>
+                <button id="btn-cross-mailbox-switch" class="confirm-button confirm-button-primary" type="button">@@mailnotes:taskpane.postfach-wechseln@@</button>
+                <button id="btn-cross-mailbox-browser" class="confirm-button" type="button">@@mailnotes:taskpane.im-webbrowser-offnen@@</button>
             </div>
         </div>
     </div>

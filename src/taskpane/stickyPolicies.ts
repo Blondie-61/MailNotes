@@ -1,6 +1,8 @@
+import { uiText, uiLocale } from "../i18n";
 import { buildWindowPicker } from './stickyWindowPicker';
 type RequestPolicy = (path: string, values?: Record<string, string>, method?: string) => Promise<any>;
-const snoozeLabel = (minutes: number) => minutes >= 60 && minutes % 60 === 0 ? (minutes / 60) + ' h' : minutes + ' Min.';
+const snoozeLabel = (minutes: number) => minutes >= 60 && minutes % 60 === 0 ? uiText("stickyPolicies.snooze-hours", { count: minutes / 60 })
+  : uiText("stickyPolicies.snooze-minutes", { count: minutes });
 function icon(paths: string) { return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + paths + '</svg>'; }
 const contextIcon = icon('<rect x="3" y="4" width="18" height="14" rx="2"/><path d="M8 22h8M12 18v4M8 9h8M8 13h5"/>');
 const reminderIcon = icon('<circle cx="12" cy="12" r="8"/><path d="M12 7v5l3 2M5 3 2 6M19 3l3 3"/>');
@@ -26,12 +28,12 @@ export async function editStickyPolicy(kind: 'context' | 'reminder', request: Re
   const identity = noteId ? { noteId } : {};
   const state = await request('/sticky/policy', identity, 'GET');
   if (kind === 'context') {
-    await dialog('Fensterzuordnung', (body, actions, finish, error) => buildWindowPicker(body, actions, finish, error, request, identity, state.context || {}, saved));
+    await dialog(uiText("stickyPolicies.fensterzuordnung"), (body, actions, finish, error) => buildWindowPicker(body, actions, finish, error, request, identity, state.context || {}, saved));
   } else {
     let busy = false;
-    await dialog('Erinnerung', (body, actions, finish, error) => {
+    await dialog(uiText("stickyPolicies.erinnerung"), (body, actions, finish, error) => {
       const date = document.createElement('input');date.type = 'datetime-local';date.value = localDate(state.reminderUtc || '');date.dataset.policy = 'date';
-      const caption = document.createElement('p');caption.textContent = 'Schlummern – ab jetzt';
+      const caption = document.createElement('p');caption.textContent = uiText("stickyPolicies.schlummern-ab-jetzt");
       const presets = document.createElement('div');presets.className = 'sticky-snooze-presets';
       const submit = async (values: Record<string, string>) => {
         if (busy) return;busy = true;modalButtons(true);
@@ -42,13 +44,13 @@ export async function editStickyPolicy(kind: 'context' | 'reminder', request: Re
       for (const minutes of state.snoozeMinutes || [5, 15, 30, 60, 120, 300, 480, 1440]) {
         const choice = button(snoozeLabel(minutes), () => { void submit({ minutes: String(minutes) }); });choice.dataset.snooze = String(minutes);presets.append(choice);
       }
-      body.append(field('Datum und Uhrzeit', date), caption, presets);
-      const save = button('Speichern', () => {
-        const parsed = new Date(date.value);if (!date.value || !Number.isFinite(parsed.getTime())) { error('Bitte Datum und Uhrzeit angeben.');return; }
+      body.append(field(uiText("stickyPolicies.datum-und-uhrzeit"), date), caption, presets);
+      const save = button(uiText("stickyPolicies.speichern"), () => {
+        const parsed = new Date(date.value);if (!date.value || !Number.isFinite(parsed.getTime())) { error(uiText("stickyPolicies.bitte-datum-und-uhrzeit-angeben"));return; }
         void submit({ reminderUtc: parsed.toISOString() });
       });
-      actions.append(button('Abbrechen', finish));
-      if (state.reminderUtc) actions.append(button('Entfernen', () => { void submit({ reminderUtc: '' }); }));
+      actions.append(button(uiText("stickyPolicies.abbrechen"), finish));
+      if (state.reminderUtc) actions.append(button(uiText("stickyPolicies.entfernen"), () => { void submit({ reminderUtc: '' }); }));
       actions.append(save);
       date.addEventListener('keydown', event => { if (event.key === 'Enter') { event.preventDefault();save.click(); } });
     });
@@ -66,23 +68,23 @@ export function setupStickyPolicies(options: {
     try { await options.expanded(() => editStickyPolicy(kind, options.request, undefined, state => { policy = state;paint(); })); }
     catch (error) { options.status(error.message); } finally { open = false; }
   };
-  const context = options.button('', () => launch('context'), 'Fensterzuordnung');context.classList.add('sticky-icon-button');context.innerHTML = contextIcon;
-  const reminder = options.button('', () => launch('reminder'), 'Erinnerung');reminder.classList.add('sticky-icon-button', 'sticky-policy-clock');reminder.innerHTML = reminderIcon;
+  const context = options.button('', () => launch('context'), uiText("stickyPolicies.fensterzuordnung"));context.classList.add('sticky-icon-button');context.innerHTML = contextIcon;
+  const reminder = options.button('', () => launch('reminder'), uiText("stickyPolicies.erinnerung"));reminder.classList.add('sticky-icon-button', 'sticky-policy-clock');reminder.innerHTML = reminderIcon;
   const status = document.createElement('button');status.type = 'button';status.className = 'sticky-policy-status';status.onclick = () => { void launch('reminder'); };
   document.querySelector('#note-card .note-title-row')?.after(status);
   function paint() {
     const attached = policy.context?.enabled === true, target = Date.parse(policy.reminderUtc || ''), exists = Number.isFinite(target), due = exists && target <= Date.now();
-    context.setAttribute('aria-pressed', String(attached));context.title = attached ? 'Fensterzuordnung ändern' : 'An ein Fenster koppeln';context.setAttribute('aria-label', context.title);
+    context.setAttribute('aria-pressed', String(attached));context.title = attached ? uiText("stickyPolicies.fensterzuordnung-andern") : uiText("stickyPolicies.an-ein-fenster-koppeln");context.setAttribute('aria-label', context.title);
     reminder.setAttribute('aria-pressed', String(exists));reminder.classList.toggle('scheduled', exists && !due);reminder.classList.toggle('due', due);
-    reminder.title = due ? 'Erinnerung fällig – schlummern oder ändern' : exists ? 'Erinnerung ändern' : 'Erinnerung einstellen';reminder.setAttribute('aria-label', reminder.title);
-    status.hidden = !exists;status.classList.toggle('due', due);status.textContent = exists ? '◷ ' + new Intl.DateTimeFormat('de-DE', { day: 'numeric', month: 'numeric', year: 'numeric', hour: '2-digit', minute: '2-digit' }).format(new Date(target)) + ' Uhr' : '';status.title = reminder.title;
+    reminder.title = due ? uiText("stickyPolicies.erinnerung-fallig-schlummern-oder-andern") : exists ? uiText("stickyPolicies.erinnerung-andern") : uiText("stickyPolicies.erinnerung-einstellen");reminder.setAttribute('aria-label', reminder.title);
+    status.hidden = !exists;status.classList.toggle('due', due);status.textContent = exists ? uiText("stickyPolicies.reminder-time", { date: new Intl.DateTimeFormat(uiLocale, { day: 'numeric', month: 'numeric', year: 'numeric', hour: '2-digit', minute: '2-digit' }).format(new Date(target)) }) : '';status.title = exists ? status.textContent + ' – ' + reminder.title : reminder.title;
   }
   updateLivePolicy = state => { policy = state;paint(); };paint();return [context, reminder];
 }
 export async function manageStickyPolicy(request: RequestPolicy, noteId: string, saved: () => void): Promise<void> {
   let selected: 'context' | 'reminder' | null = null;
-  await dialog('Haftnotiz einstellen', (_body, actions, finish) => {
-    actions.append(button('Fensterzuordnung', () => { selected = 'context';finish(); }), button('Erinnerung', () => { selected = 'reminder';finish(); }), button('Schließen', finish));
+  await dialog(uiText("stickyPolicies.haftnotiz-einstellen"), (_body, actions, finish) => {
+    actions.append(button(uiText("stickyPolicies.fensterzuordnung"), () => { selected = 'context';finish(); }), button(uiText("stickyPolicies.erinnerung"), () => { selected = 'reminder';finish(); }), button(uiText("stickyPolicies.schliessen"), finish));
   });
   if (selected) await editStickyPolicy(selected, request, noteId, () => saved());
 }

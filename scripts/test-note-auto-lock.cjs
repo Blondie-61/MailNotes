@@ -1,7 +1,7 @@
-const fs=require('fs'),os=require('os'),path=require('path'),ts=require('/Users/gerd/MailNotes/node_modules/typescript'),{pathToFileURL}=require('url');
-const root='/Users/gerd/MailNotes';
+const fs=require('fs'),os=require('os'),path=require('path'),ts=require('typescript'),{pathToFileURL}=require('url');
+const root=path.resolve(__dirname,'..');
 (async()=>{const temp=fs.mkdtempSync(path.join(os.tmpdir(),'mn-auto-lock-'));try{
- const source=fs.readFileSync(root+'/src/taskpane/noteAutoLock.ts','utf8').replace(/\bexport /g,'');
+ const source=fs.readFileSync(root+'/src/taskpane/noteAutoLock.ts','utf8').replace(/^import .*from "\.\.\/i18n";\r?\n/m, "").replace(/\bexport /g,'');
  const outlook=fs.readFileSync(root+'/src/taskpane/outlook.ts','utf8'),ast=ts.createSourceFile('outlook.ts',outlook,ts.ScriptTarget.Latest,true);
  const functions=ast.statements.filter(n=>ts.isFunctionDeclaration(n)&&['saveAndAutoLock','createNoteSaveSnapshot','isNoteEditActionTarget'].includes(n.name?.text)).map(n=>n.getText(ast)).join('\n');
  const tests=`
@@ -47,7 +47,7 @@ const root='/Users/gerd/MailNotes';
  enabled=true;await auto.refresh();auto.open();auto.changed();window.dispatchEvent(new Event('pagehide'));await wait();assert(noteLock.locked,'pagehide final save carries automatic lock intent');
  document.getElementById('result').textContent='PASS automatic lock: opt-in persistence/stale replies, no-edit/unlock, atomic final snapshot, shared finish, failure/retry, mail change, external opt-out and pagehide';
  }catch(e){document.getElementById('result').textContent='FAIL '+e.stack;}})();`;
- const js=ts.transpileModule(source+'\n'+functions+'\n'+tests,{compilerOptions:{target:ts.ScriptTarget.ES2020}}).outputText;
+ const js=ts.transpileModule(require("./i18n-test-source.cjs")+source+'\n'+functions+'\n'+tests,{compilerOptions:{target:ts.ScriptTarget.ES2020}}).outputText;
  const file=path.join(temp,'test.html');fs.writeFileSync(file,'<!doctype html><meta charset="utf-8"><div id="auto-lock-settings" hidden><input type="checkbox" id="auto-lock-enabled"><div id="auto-lock-status"></div></div><section id="note-card"><button id="note-action">WVL</button></section><input id="outside-note"><pre id="result">RUNNING</pre><script>'+js+'</script>');
  console.log(await require(root+'/scripts/run-browser-fixture.cjs')({chrome:'/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',url:pathToFileURL(file).href,profile:path.join(temp,'profile'),complete:'PASS automatic lock'}));
 }finally{fs.rmSync(temp,{recursive:true,force:true});}})().catch(e=>{console.error(e);process.exitCode=1;});

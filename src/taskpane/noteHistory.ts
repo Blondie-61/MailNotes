@@ -1,3 +1,4 @@
+import { uiText, uiLocale } from "../i18n";
 import { HistorySnapshot, renderHistoryComparison } from "./noteHistoryDiff";
 
 export type HistoryContext = { mailNotesId: string; revision: number; key: string };
@@ -37,16 +38,16 @@ export class NoteHistoryClient {
     if (!this.supported || !this.enabled) {
       const saved = this.savedAt ? new Date(this.savedAt) : null;
       label.hidden = !saved;
-      label.textContent = saved ? "Gespeichert: " + saved.toLocaleDateString("de-DE") + ", " + saved.toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" }) + " Uhr" : "";
-      label.title = "Letzte Speicherung der Notiz";
+      label.textContent = saved ? uiText("noteHistory.gespeichert") + saved.toLocaleDateString(uiLocale) + ", " + saved.toLocaleTimeString(uiLocale, { hour: "2-digit", minute: "2-digit" }) + uiText("noteHistory.uhr") : "";
+      label.title = uiText("noteHistory.letzte-speicherung-der-notiz");
       return;
     }
     label.hidden = !this.number && !this.draft;
     const number = this.number + (this.draft ? 1 : 0);
     const stamp = !this.draft && this.finalizedUtc ? new Date(this.finalizedUtc) : null;
-    const date = stamp && Number.isFinite(stamp.getTime()) ? stamp.toLocaleDateString("de-DE") + ", " + stamp.toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" }) + " Uhr" : "";
-    label.textContent = "Version " + number + (date ? " · " + date : "");
-    label.title = this.draft ? "Aktuelle Bearbeitung; Zeitpunkt folgt beim Verlassen der Notiz." : "Zuletzt abgeschlossene Bearbeitung";
+    const date = stamp && Number.isFinite(stamp.getTime()) ? stamp.toLocaleDateString(uiLocale) + ", " + stamp.toLocaleTimeString(uiLocale, { hour: "2-digit", minute: "2-digit" }) + uiText("noteHistory.uhr") : "";
+    label.textContent = uiText("noteHistory.version") + number + (date ? " · " + date : "");
+    label.title = this.draft ? uiText("noteHistory.aktuelle-bearbeitung-zeitpunkt-folgt-beim-verlassen-der") : uiText("noteHistory.zuletzt-abgeschlossene-bearbeitung");
   }
   private async refreshLabel() {
     const mailId = this.mailId, generation = this.generation, serial = this.editSerial, sequence = ++this.labelSequence;
@@ -63,7 +64,7 @@ export class NoteHistoryClient {
   private async request(path: string, values?: Record<string, string>, keepalive = false): Promise<any> {
     const response = await fetch(this.options.url + path, values ? { method: "POST", body: new URLSearchParams({ ...values, ...(this.options.editorSession?.() ? { editorSession: this.options.editorSession() } : {}) }), keepalive } : {});
     if (!response.ok) {
-      const error = new Error(response.status === 409 ? "Die Notiz wurde inzwischen geändert. Bitte neu öffnen und erneut versuchen." : "Versionsverlauf nicht verfügbar (HTTP " + response.status + ").");
+      const error = new Error(response.status === 409 ? uiText("noteHistory.die-notiz-wurde-inzwischen-geandert-bitte-neu") : uiText("noteHistory.versionsverlauf-nicht-verfugbar-http", { status: response.status }));
       const detail = await response.json().catch(() => ({}));
       Object.assign(error, { status: response.status, code: detail.error });throw error;
     }
@@ -103,7 +104,7 @@ export class NoteHistoryClient {
   }
   async open(mailId: string) {
     const generation = ++this.generation;
-    await this.leave().catch(error => this.status("Der vorherige Stand bleibt vorläufig gesichert: " + String(error.message || error)));
+    await this.leave().catch(error => this.status(uiText("noteHistory.der-vorherige-stand-bleibt-vorlaufig-gesichert") + String(error.message || error)));
     if (generation !== this.generation) return;
     this.sessionId = makeHistorySessionId();this.mailId = mailId;this.number = 0;this.finalizedUtc = "";this.draft = false;this.paint();
     await this.begin();await this.refreshLabel();
@@ -123,7 +124,7 @@ export class NoteHistoryClient {
     const checkbox = document.getElementById("versioning-enabled") as HTMLInputElement;
     const requested = checkbox.checked;this.settingBusy = true;this.paint();this.status("Speichert …");
     try {
-      if (!await this.options.flush()) throw new Error("Die aktuelle Notiz konnte noch nicht gespeichert werden.");
+      if (!await this.options.flush()) throw new Error(uiText("noteHistory.die-aktuelle-notiz-konnte-noch-nicht-gespeichert"));
       const setting = await this.request("/versioning", { enabled: requested ? "1" : "0" });
       this.enabled = setting.enabled === true;
       if (this.enabled) { this.sessionId = makeHistorySessionId();await this.begin(); }
@@ -142,24 +143,24 @@ export class NoteHistoryClient {
         // atomically, including image hashes and file links. Reading it does
         // not create a version or alter the active edit.
         const data = await this.request("/note/versions/item?" + new URLSearchParams({ mailNotesId: context.mailNotesId, versionId: baselineId }));
-        if (typeof data.snapshot?.content !== "string") throw new Error("Der aktuelle Notizstand konnte nicht geladen werden.");
+        if (typeof data.snapshot?.content !== "string") throw new Error(uiText("noteHistory.der-aktuelle-notizstand-konnte-nicht-geladen-werden"));
         return { snapshot: data.snapshot, imageUrl: this.imageUrl(data.snapshot, context.mailNotesId, baselineId) };
       } catch (error) { const failure = error as { status?: number; code?: string };if (failure.status !== 404 && failure.code !== "version_not_found") throw error; }
     }
     // Existing histories can also be inspected with recording disabled.
     const note = await this.request("/note?" + new URLSearchParams({ mailNotesId: context.mailNotesId }));
     if (!note.found) return { snapshot: { content: "", links: "[]", images: [], fileLinks: [] }, imageUrl: () => null };
-    if (note.revision !== context.revision) throw new Error("Die aktuelle Notiz wurde inzwischen geändert. Bitte den Verlauf erneut öffnen.");
+    if (note.revision !== context.revision) throw new Error(uiText("noteHistory.die-aktuelle-notiz-wurde-inzwischen-geandert-bitte"));
     const response = await fetch(this.options.url + "/filelinks?" + new URLSearchParams({ mailNotesId: context.mailNotesId }), { headers: { "X-MailNotes-FileLinks": "1" } });
-    if (!response.ok) throw new Error("Dateiverknüpfungen für den Vergleich konnten nicht geladen werden.");
-    const files = await response.json();if (!files.ok || !Array.isArray(files.files)) throw new Error("Dateiverknüpfungen für den Vergleich konnten nicht geladen werden.");
+    if (!response.ok) throw new Error(uiText("noteHistory.dateiverknupfungen-fur-den-vergleich-konnten-nicht-geladen"));
+    const files = await response.json();if (!files.ok || !Array.isArray(files.files)) throw new Error(uiText("noteHistory.dateiverknupfungen-fur-den-vergleich-konnten-nicht-geladen"));
     const snapshot: Snapshot = { content: note.content || "", links: note.links || "[]", images: note.images || [], fileLinks: files.files.map(file => ({ path: file.path })) };
     return { snapshot, imageUrl: this.imageUrl(snapshot, context.mailNotesId) };
   }
   async show() {
     if (document.getElementById("note-history-dialog")) return;
     try {
-      if (!await this.options.flush()) throw new Error("Bitte zuerst den nicht gespeicherten Stand sichern.");
+      if (!await this.options.flush()) throw new Error(uiText("noteHistory.bitte-zuerst-den-nicht-gespeicherten-stand-sichern"));
       const current = this.options.context();if (!current) return;
       await this.leave();this.sessionId = makeHistorySessionId();await this.begin();await this.refreshLabel();
       const comparisonBaseline = this.enabled ? "B:" + this.sessionId : "";
@@ -167,44 +168,44 @@ export class NoteHistoryClient {
       const data = await this.request("/note/versions?" + new URLSearchParams({ mailNotesId: current.mailNotesId }));
       if (this.options.context()?.key !== current.key) return;
       const dialog = document.createElement("dialog");dialog.id = "note-history-dialog";dialog.className = "note-history-dialog";dialog.setAttribute("aria-labelledby", "note-history-title");
-      const title = document.createElement("h3");title.id = "note-history-title";title.textContent = "Versionsverlauf";
-      const caption = document.createElement("p");caption.textContent = "Frühere Bearbeitungsstände. Beim Wiederherstellen bleibt der aktuelle Stand als Rückfallmöglichkeit erhalten.";
-      const select = document.createElement("select");select.setAttribute("aria-label", "Bearbeitungsstand auswählen");
+      const title = document.createElement("h3");title.id = "note-history-title";title.textContent = uiText("noteHistory.versionsverlauf");
+      const caption = document.createElement("p");caption.textContent = uiText("noteHistory.fruhere-bearbeitungsstande-beim-wiederherstellen-bleibt-der-aktuelle");
+      const select = document.createElement("select");select.setAttribute("aria-label", uiText("noteHistory.bearbeitungsstand-auswahlen"));
       let mode: "preview" | "compare" = "preview";
-      const modes = document.createElement("div");modes.className = "note-history-modes";modes.setAttribute("role", "group");modes.setAttribute("aria-label", "Darstellung");
-      const previewMode = document.createElement("button");previewMode.type = "button";previewMode.textContent = "Vorschau";previewMode.setAttribute("aria-pressed", "true");
-      const compareMode = document.createElement("button");compareMode.type = "button";compareMode.textContent = "Vergleich";compareMode.setAttribute("aria-pressed", "false");
+      const modes = document.createElement("div");modes.className = "note-history-modes";modes.setAttribute("role", "group");modes.setAttribute("aria-label", uiText("noteHistory.darstellung"));
+      const previewMode = document.createElement("button");previewMode.type = "button";previewMode.textContent = uiText("noteHistory.vorschau");previewMode.setAttribute("aria-pressed", "true");
+      const compareMode = document.createElement("button");compareMode.type = "button";compareMode.textContent = uiText("noteHistory.vergleich");compareMode.setAttribute("aria-pressed", "false");
       modes.append(previewMode, compareMode);
       const legend = document.createElement("div");legend.className = "note-history-legend";legend.hidden = true;
-      const added = document.createElement("span");added.className = "note-history-added";added.textContent = "+ Hinzugefügt";
-      const removed = document.createElement("span");removed.className = "note-history-removed";removed.textContent = "− Entfernt";
-      const scope = document.createElement("div");scope.className = "note-history-compare-scope";scope.textContent = "Ausgewählter Stand → aktuelle Notiz beim Öffnen";legend.append(scope, added, removed);
-      const preview = document.createElement("div");preview.className = "note-markdown-view note-history-preview";preview.setAttribute("role", "region");preview.tabIndex = 0;preview.setAttribute("aria-label", "Inhalt des früheren Stands");
+      const added = document.createElement("span");added.className = "note-history-added";added.textContent = uiText("noteHistory.hinzugefugt");
+      const removed = document.createElement("span");removed.className = "note-history-removed";removed.textContent = uiText("noteHistory.entfernt");
+      const scope = document.createElement("div");scope.className = "note-history-compare-scope";scope.textContent = uiText("noteHistory.ausgewahlter-stand-aktuelle-notiz-beim-offnen");legend.append(scope, added, removed);
+      const preview = document.createElement("div");preview.className = "note-markdown-view note-history-preview";preview.setAttribute("role", "region");preview.tabIndex = 0;preview.setAttribute("aria-label", uiText("noteHistory.inhalt-des-fruheren-stands"));
       const attachments = document.createElement("div");attachments.className = "note-history-attachments";
       const feedback = document.createElement("div");feedback.setAttribute("role", "status");
       const actions = document.createElement("div");actions.className = "note-image-actions";
-      const close = document.createElement("button");close.type = "button";close.className = "confirm-button";close.textContent = "Schließen";close.onclick = () => { dialog.close();dialog.remove(); };
-      const restore = document.createElement("button");restore.type = "button";restore.className = "confirm-button";restore.textContent = "Diesen Stand wiederherstellen";
+      const close = document.createElement("button");close.type = "button";close.className = "confirm-button";close.textContent = uiText("noteHistory.schliessen");close.onclick = () => { dialog.close();dialog.remove(); };
+      const restore = document.createElement("button");restore.type = "button";restore.className = "confirm-button";restore.textContent = uiText("noteHistory.diesen-stand-wiederherstellen");
       const versions: Version[] = Array.isArray(data.versions) ? data.versions : [];
       for (let index = 0; index < versions.length; index++) {
         const version = versions[index];
         const option = document.createElement("option");option.value = String(index);
-        option.textContent = (/^\d+:delete:/.test(version.id) ? "Stand vor dem Löschen" : version.number ? "Version " + version.number : "Früherer Stand") + " · " + new Date(version.finalizedUtc || version.createdUtc).toLocaleString("de-DE", { year: "numeric", month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" }) + " Uhr" + (version.provisional ? version.id.charAt(0) === "B" ? " · Ausgangsstand (vorläufig)" : " · Zwischenstand (vorläufig)" : "");select.appendChild(option);
+        option.textContent = (/^\d+:delete:/.test(version.id) ? uiText("noteHistory.stand-vor-dem-loschen") : version.number ? uiText("noteHistory.version") + version.number : uiText("noteHistory.fruherer-stand")) + " · " + new Date(version.finalizedUtc || version.createdUtc).toLocaleString(uiLocale, { year: "numeric", month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" }) + uiText("noteHistory.uhr") + (version.provisional ? version.id.charAt(0) === "B" ? uiText("noteHistory.ausgangsstand-vorlaufig") : uiText("noteHistory.zwischenstand-vorlaufig") : "");select.appendChild(option);
       }
       let paintSequence = 0;
       const paint = async () => {
         const sequence = ++paintSequence, comparing = mode === "compare";
         const valid = () => {
           if (sequence !== paintSequence || !dialog.isConnected) return false;
-          if (this.options.context()?.key !== current.key) { feedback.textContent = "Die E-Mail wurde gewechselt. Bitte den Verlauf erneut öffnen.";restore.disabled = true;return false; }
+          if (this.options.context()?.key !== current.key) { feedback.textContent = uiText("noteHistory.die-e-mail-wurde-gewechselt-bitte-den");restore.disabled = true;return false; }
           return true;
         };
         previewMode.setAttribute("aria-pressed", String(!comparing));compareMode.setAttribute("aria-pressed", String(comparing));legend.hidden = !comparing;
-        preview.classList.toggle("note-history-diff", comparing);preview.setAttribute("aria-label", comparing ? "Vergleich des früheren Stands mit der aktuellen Notiz" : "Inhalt des früheren Stands");
+        preview.classList.toggle("note-history-diff", comparing);preview.setAttribute("aria-label", comparing ? uiText("noteHistory.vergleich-des-fruheren-stands-mit-der-aktuellen") : uiText("noteHistory.inhalt-des-fruheren-stands"));
         const version = versions[Number(select.value)];attachments.replaceChildren();restore.disabled = true;preview.replaceChildren();
-        if (this.options.context()?.key !== current.key) { feedback.textContent = "Die E-Mail wurde gewechselt. Bitte den Verlauf erneut öffnen.";return; }
-        if (!version) { feedback.textContent = "Noch keine früheren Bearbeitungsstände vorhanden.";return; }
-        feedback.textContent = "Lädt …";
+        if (this.options.context()?.key !== current.key) { feedback.textContent = uiText("noteHistory.die-e-mail-wurde-gewechselt-bitte-den");return; }
+        if (!version) { feedback.textContent = uiText("noteHistory.noch-keine-fruheren-bearbeitungsstande-vorhanden");return; }
+        feedback.textContent = uiText("noteHistory.ladt");
         try {
           if (!version.snapshot) {
             const item = await this.request("/note/versions/item?" + new URLSearchParams({ mailNotesId: current.mailNotesId, versionId: version.id }));
@@ -216,7 +217,7 @@ export class NoteHistoryClient {
             if (!comparison) comparison = this.comparisonSnapshot(current, comparisonBaseline).catch(error => { comparison = undefined;throw error; });
             const latest = await comparison;if (!valid()) return;
             const result = renderHistoryComparison(preview, snapshot, latest.snapshot, render, historicalImageUrl, latest.imageUrl);
-            feedback.textContent = result.coarse ? "Größere Änderungen werden abschnittsweise markiert." : result.changed ? "" : result.sourceChanged ? "Die Darstellung ist unverändert." : "Keine Änderungen gegenüber der aktuellen Notiz.";
+            feedback.textContent = result.coarse ? uiText("noteHistory.grossere-anderungen-werden-abschnittsweise-markiert") : result.changed ? "" : result.sourceChanged ? uiText("noteHistory.die-darstellung-ist-unverandert") : uiText("noteHistory.keine-anderungen-gegenuber-der-aktuellen-notiz");
           } else {
             render(preview, snapshot.content, historicalImageUrl);feedback.textContent = "";
             for (const file of snapshot.fileLinks || []) { const line = document.createElement("div");line.textContent = file.path;attachments.appendChild(line); }
@@ -228,18 +229,18 @@ export class NoteHistoryClient {
               }
             }
           }
-          if (valid()) { restore.disabled = this.options.locked?.() === true;restore.title = restore.disabled ? "Bitte die Notiz zuerst entsperren." : ""; }
+          if (valid()) { restore.disabled = this.options.locked?.() === true;restore.title = restore.disabled ? uiText("noteHistory.bitte-die-notiz-zuerst-entsperren") : ""; }
         } catch (error) { if (valid()) feedback.textContent = error instanceof Error ? error.message : String(error); }
       };
       select.onchange = () => { void paint(); };
       previewMode.onclick = () => { mode = "preview";void paint(); };
       compareMode.onclick = () => { mode = "compare";void paint(); };
       restore.onclick = async () => {
-        if (this.options.locked?.()) { feedback.textContent = "Bitte die Notiz zuerst entsperren.";return; }
+        if (this.options.locked?.()) { feedback.textContent = uiText("noteHistory.bitte-die-notiz-zuerst-entsperren");return; }
         const version = versions[Number(select.value)];if (!version) return;
         restore.disabled = true;close.disabled = true;
         try {
-          const context = this.options.context();if (!context || context.key !== current.key) throw new Error("Die E-Mail wurde gewechselt. Bitte den Verlauf erneut öffnen.");
+          const context = this.options.context();if (!context || context.key !== current.key) throw new Error(uiText("noteHistory.die-e-mail-wurde-gewechselt-bitte-den"));
           await this.leave();
           await this.request("/note/versions/restore", { mailNotesId: current.mailNotesId, versionId: version.id, expectedRevision: String(current.revision) });
           dialog.close();dialog.remove();

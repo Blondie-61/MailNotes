@@ -2,7 +2,7 @@ const fs=require('fs'),os=require('os'),path=require('path'),ts=require('typescr
 const run=require('./run-browser-fixture.cjs');
 (async()=>{const root=path.resolve(__dirname,'..'),temp=fs.mkdtempSync(path.join(os.tmpdir(),'mn-note-lock-'));
 try {
- const source=fs.readFileSync(root+'/src/taskpane/noteLock.ts','utf8').replace(/\bexport /g,'');
+ const source=fs.readFileSync(root+'/src/taskpane/noteLock.ts','utf8').replace(/^import .*from "\.\.\/i18n";\r?\n/m, "").replace(/\bexport /g,'');
  const outlook=fs.readFileSync(root+'/src/taskpane/outlook.ts','utf8'),ast=ts.createSourceFile('outlook.ts',outlook,ts.ScriptTarget.Latest,true);
  const paint=ast.statements.find(n=>ts.isFunctionDeclaration(n)&&n.name?.text==='paintNoteLock').getText(ast);
  const status=ast.statements.find(n=>ts.isFunctionDeclaration(n)&&n.name?.text==='setAutosaveStatus').getText(ast);
@@ -40,7 +40,7 @@ try {
  setAutosaveStatus('Notiz entsperrt',20);await new Promise(r=>setTimeout(r,45));assert(document.getElementById('autosave-status').textContent==='','success status fades');setAutosaveStatus('Notiz gesperrt',20);setAutosaveStatus('Speichern fehlgeschlagen');await new Promise(r=>setTimeout(r,45));assert(document.getElementById('autosave-status').textContent==='Speichern fehlgeschlagen','old success timer cannot clear newer error');
  document.getElementById('result').textContent='PASS note lock: first-use notice/cancel, flushed revision, readonly/copy, unlock, failed flush, conflict and mail-switch race';
  }catch(e){document.getElementById('result').textContent='FAIL '+e.stack;}})();`;
- const js=ts.transpileModule(source+'\n'+paint+'\n'+status+'\n'+tests,{compilerOptions:{target:ts.ScriptTarget.ES2020}}).outputText;
+ const js=ts.transpileModule(require("./i18n-test-source.cjs")+source+'\n'+paint+'\n'+status+'\n'+tests,{compilerOptions:{target:ts.ScriptTarget.ES2020}}).outputText;
  const file=path.join(temp,'test.html');fs.writeFileSync(file,'<!doctype html><meta charset="utf-8"><button id="btn-note-lock" hidden></button><div id="note-content" contenteditable="true"></div><textarea id="note-links"></textarea><input id="link-input"><button id="btn-add-link"></button><div id="links-list"><button class="link-action" id="remove-link"><span class="icon-delete">×</span></button><button class="link-action" id="copy-link">Copy</button></div><div id="note-format-toolbar"></div><div id="autosave-status"></div><pre id="result">RUNNING</pre><script>'+js+'</script>');
  console.log(await run({chrome:'/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',url:pathToFileURL(file).href,profile:path.join(temp,'profile'),complete:'PASS note lock'}));
 } finally {fs.rmSync(temp,{recursive:true,force:true})}

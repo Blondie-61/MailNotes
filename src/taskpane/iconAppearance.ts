@@ -1,3 +1,4 @@
+import { uiText } from "../i18n";
 export type IconStyle = "monochrome" | "color";
 export class IconAppearanceClient {
   private supported = false;
@@ -31,9 +32,9 @@ export class IconAppearanceClient {
       const response = await fetch(this.url + "/appearance", { signal: abort.signal, ...(style ? {
         method: "POST", headers: { "X-MailNotes-Appearance": "1" },body: new URLSearchParams({ iconStyle: style })
       } : {}) });
-      if (!response.ok) throw new Error("Symbolauswahl nicht verfügbar (HTTP " + response.status + ").");
+      if (!response.ok) throw new Error(uiText("iconAppearance.symbolauswahl-nicht-verfugbar-http", { status: response.status }));
       const data = await response.json();
-      if (data.iconStyle !== "monochrome" && data.iconStyle !== "color") throw new Error("Ungültige Symbolauswahl vom Agenten.");
+      if (data.iconStyle !== "monochrome" && data.iconStyle !== "color") throw new Error(uiText("iconAppearance.ungultige-symbolauswahl-vom-agenten"));
       return { iconStyle: data.iconStyle, updateAvailable: data.updateAvailable === true };
     } finally { window.clearTimeout(timer); }
   }
@@ -44,7 +45,7 @@ export class IconAppearanceClient {
       const result = await this.request();
       if (sequence !== this.sequence || this.busy || !this.supported) return;
       this.style = result.iconStyle;this.paintUpdate(result.updateAvailable);this.paint();this.status("");
-    } catch { if (sequence === this.sequence) this.status("Symbolauswahl konnte nicht geladen werden."); }
+    } catch { if (sequence === this.sequence) this.status(uiText("iconAppearance.symbolauswahl-konnte-nicht-geladen-werden")); }
   }
   private async save() {
     if (!this.supported || this.busy) return;
@@ -55,7 +56,7 @@ export class IconAppearanceClient {
     try {
       const result = await this.request(requested);
       if (sequence === this.sequence && this.supported) { this.style = result.iconStyle;this.paintUpdate(result.updateAvailable);this.status("Gespeichert."); }
-    } catch { if (sequence === this.sequence) this.status("Symbolauswahl konnte nicht gespeichert werden. Bitte erneut versuchen."); }
+    } catch { if (sequence === this.sequence) this.status(uiText("iconAppearance.symbolauswahl-konnte-nicht-gespeichert-werden-bitte-erneut")); }
     finally { this.busy = false;this.paint(); }
   }
 }

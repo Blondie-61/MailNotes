@@ -1764,12 +1764,18 @@ button:disabled {
 .note-editor-notice { font-size: 11px; color: #6e6e73; margin: -5px 0 10px; }
 .note-editor-notice[hidden] { display: none; }
 .native-note-editor .app-header, .native-note-editor #app > section:not(#note-card), .native-note-editor #note-external-editor-status { display: none; }
-.native-note-editor #app { max-width: 1100px; margin: 0 auto; padding: 14px 18px 48px; }
+.native-note-editor #app { max-width: 1100px; margin: 0 auto; padding: 14px 18px; }
 .native-note-editor #note-card { margin: 0; padding: 18px; }
 .native-note-editor #note-content, .native-note-editor #note-markdown-view { min-height: max(260px, 52vh); }
 .native-note-editor #native-editor-footer { position: fixed; bottom: 0; left: 0; right: 0; display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 9px 18px; font-size: 11px; color: #6e6e73; background: #f5f5f7; border-top: 1px solid #e6e6eb; }
 .native-note-editor #native-editor-footer button { font: inherit; border: 0; border-radius: 5px; padding: 5px 8px; cursor: pointer; }
-#native-editor-footer[hidden] { display: none; }
+#native-editor-footer[hidden],
+.native-note-editor #native-editor-footer:not(:has(#native-editor-feedback:not(:empty), #autosave-status:not(:empty), #native-editor-discard:not([hidden]))) {
+  display: none;
+}
+.native-note-editor:not(.desktop-sticky):has(#native-editor-footer:not([hidden]):has(#native-editor-feedback:not(:empty), #native-editor-discard:not([hidden]))) #app {
+  padding-bottom: 48px;
+}
 #btn-note-editor > svg { transform: translateY(2px); }
 @media (max-width: 380px) { .note-title-row { gap: 4px; } .note-title-actions .note-workflow-button, .note-title-actions .note-delete-button { width: 23px; } }
 
@@ -1806,8 +1812,90 @@ button:disabled {
 .desktop-sticky, .desktop-sticky body { height: 100%; overflow: hidden; }
 .desktop-sticky #app { height: 100dvh; max-width: none; box-sizing: border-box; padding: 8px 10px 22px; }
 .desktop-sticky #note-card { display: flex; flex-direction: column; height: 100%; box-sizing: border-box; padding: 0; gap: 0; }
-.desktop-sticky .note-title-row { flex: 0 0 auto; align-items: flex-start; gap: 6px; margin: 0 0 5px; }
+.desktop-sticky .note-title-row { position: relative; flex: 0 0 auto; align-items: flex-start; gap: 6px; margin: 0 0 5px; }
 .desktop-sticky #note-card .section-title { flex: 1; min-width: 0; margin: 2px 0 0; font-size: 13px; line-height: 1.3; white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+.desktop-sticky .sticky-title-button {
+  display: block;
+  width: 100%;
+  border: 0;
+  padding: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.desktop-sticky .sticky-title-button:hover { text-decoration: underline; }
+.desktop-sticky .sticky-title-input {
+  width: 100%;
+  box-sizing: border-box;
+  appearance: none;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  padding: 0;
+  color: inherit;
+  font: inherit;
+  user-select: text;
+}
+.desktop-sticky .sticky-title-input:focus-visible { outline: none; box-shadow: inset 0 -1px currentColor; }
+.desktop-sticky .sticky-title-button[hidden],
+.desktop-sticky .sticky-title-input[hidden],
+.desktop-sticky .sticky-title-first,
+.desktop-sticky .sticky-title-second { display: none; }
+.desktop-sticky .sticky-title-full,
+.desktop-sticky .sticky-title-first,
+.desktop-sticky .sticky-title-second {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.desktop-sticky .sticky-title-full { display: block; }
+.desktop-sticky .sticky-title-edit {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  min-width: 0;
+}
+.desktop-sticky .sticky-title-edit[hidden] { display: none; }
+.desktop-sticky .sticky-title-edit .sticky-title-input { flex: 1 1 0; min-width: 0; }
+.desktop-sticky .sticky-title-toggle {
+  flex: 0 0 19px;
+  padding: 1px;
+  height: 19px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+}
+.desktop-sticky .sticky-title-toggle svg { display: block; width: 17px; height: 17px; }
+.desktop-sticky .sticky-title-toggle:hover,
+.desktop-sticky .sticky-title-toggle[aria-pressed=true] { background: #0001; }
+
+.desktop-sticky:not(.sticky-collapsed) .sticky-title-wrapped {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  column-gap: 0;
+}
+.desktop-sticky:not(.sticky-collapsed) #note-card .sticky-title-wrapped > .section-title {
+  display: block;
+  grid-area: 1 / 1 / 2 / -1;
+}
+.desktop-sticky:not(.sticky-collapsed) .sticky-title-wrapped .sticky-actions {
+  grid-area: 1 / 2;
+  z-index: 1;
+}
+.desktop-sticky:not(.sticky-collapsed) .sticky-title-wrapped .sticky-title-full { display: none; }
+.desktop-sticky:not(.sticky-collapsed) .sticky-title-wrapped .sticky-title-first,
+.desktop-sticky:not(.sticky-collapsed) .sticky-title-wrapped .sticky-title-edit {
+  width: max(0px, calc(100% - var(--sticky-title-reserved, 0px)));
+}
+.desktop-sticky:not(.sticky-collapsed) .sticky-title-wrapped .sticky-title-first {
+  display: block;
+  min-height: 1.3em;
+}
+.desktop-sticky:not(.sticky-collapsed) .sticky-title-wrapped .sticky-title-second:not([hidden]) { display: block; }
 .desktop-sticky .sticky-actions { flex: 0 0 auto; flex-wrap: nowrap; gap: 1px; margin: 0; }
 .desktop-sticky .sticky-actions > button { border: 0; border-radius: 4px; background: transparent; padding: 3px; width: 23px; height: 23px; color: #777a80; }
 .desktop-sticky .sticky-actions > button:hover { background: #0000000a; }
@@ -1815,6 +1903,7 @@ button:disabled {
 .desktop-sticky .sticky-icon-button svg { display: block; width: 17px; height: 17px; }
 .desktop-sticky .sticky-color-button { width: 18px; height: 18px; padding: 0; display: block; margin: 2px 0 0 4px; }
 .desktop-sticky .sticky-palette { left: auto; right: 0; top: 26px; }
+.sticky-color-preview .note-title-actions .sticky-palette { left: auto; right: 0; }
 .sticky-borderless .note-title-row { cursor: grab; user-select: none; }
 .desktop-sticky .note-editor-wrap { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; }
 .desktop-sticky #note-content, .desktop-sticky #note-markdown-view { flex: 1 1 auto; min-height: 0; height: 100%; box-sizing: border-box; overflow: auto; scrollbar-width: none; padding: 5px 3px; resize: none; border: 0; }
@@ -1833,9 +1922,7 @@ button:disabled {
 
 .desktop-sticky body { display: flex; flex-direction: column; }
 .desktop-sticky #app { flex: 1 1 auto; height: auto; min-height: 0; width: 100%; padding-bottom: 4px; }
-/* Reserve one compact status line so saving/waking never resizes the paper.
-   Longer error messages may still grow to remain readable. */
-.desktop-sticky #native-editor-footer { flex: 0 0 auto; position: static; box-sizing: border-box; min-height: 18px; line-height: 14px; max-height: 25vh; overflow: auto; scrollbar-width: none; }
+.desktop-sticky #native-editor-footer { flex: 0 0 auto; position: static; box-sizing: border-box; line-height: 14px; max-height: 25vh; overflow: auto; scrollbar-width: none; }
 .desktop-sticky .link-subtitle:empty { display: none; }
 
 .sticky-collapsed .note-editor-wrap, .sticky-collapsed .links-list,
@@ -1846,7 +1933,42 @@ button:disabled {
 
 .desktop-sticky .sticky-pin[aria-pressed=true] svg path:first-child { fill: currentColor; }
 
-.desktop-sticky .sticky-policy-status { flex: 0 0 auto; align-self: flex-start; margin: 0 0 4px; padding: 0; border: 0; background: transparent; color: #217b3e; font: 10px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; cursor: pointer; }
+.desktop-sticky .sticky-dates {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  margin-bottom: 4px;
+  font-size: 10px;
+  line-height: 1.4;
+}
+.desktop-sticky .sticky-modified {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  min-width: 0;
+  color: #595c62;
+}
+.desktop-sticky .sticky-modified svg { display: block; width: 12px; height: 12px; }
+.desktop-sticky .sticky-modified #note-modified,
+.desktop-sticky .sticky-policy-status {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sticky-collapsed .sticky-dates { display: none; }
+.desktop-sticky .sticky-policy-status {
+  margin: 0 0 0 auto;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: #217b3e;
+  font: inherit;
+  text-align: right;
+  cursor: pointer;
+}
 .desktop-sticky .sticky-policy-status.due, .desktop-sticky .sticky-actions > button.sticky-policy-clock.due { color: #b84747; }
 .desktop-sticky .sticky-actions > button.sticky-policy-clock.scheduled { color: #217b3e; }
 .sticky-collapsed .sticky-policy-status, .desktop-sticky .sticky-policy-status[hidden] { display: none; }

@@ -1,12 +1,12 @@
 const fs = require('fs'), path = require('path'), os = require('os'), ts = require('typescript');
-const { execFileSync } = require('child_process');
+const runBrowserFixture = require('./run-browser-fixture.cjs');
 const { pathToFileURL } = require('url');
 const root = process.cwd();
 const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'mailnotes-files-test-'));
 const source = fs.readFileSync(path.join(root, 'src/taskpane/outlook.ts'), 'utf8');
 const section = source.slice(source.indexOf('type StoredFileLink ='), source.indexOf('async function renderLinks('));
 const setup = `
-const AgentUrl='https://localhost:48571'; let itemChangeSequence=1,currentMailNotesId='original',currentNoteExists=true,autosaveSuppressed=false,autosaveRevision=0;
+const AgentUrl='https://localhost:48571'; const noteLock={readOnly:false}; let itemChangeSequence=1,currentMailNotesId='original',currentNoteExists=true,autosaveSuppressed=false,autosaveRevision=0;
 let saved=0,posts=[],listResolver=null,mode='selection',sessionStates=[],fileListReads=0;
 function getCurrentMailSnapshot(){return {};}
 async function requestAutosave(){saved++;return true;}
@@ -34,10 +34,10 @@ mode='list';await renderFileLinks(itemChangeSequence);assert(document.querySelec
 document.querySelector('.file-link-row a').click();await Promise.resolve();assert(posts.includes('open:third'),'open lost originating note');
 document.getElementById('result').textContent='PASS persistent window, incremental save updates, originating mail binding, selection after mail switch, stale responses, safe filenames, availability and native open request';
 }catch(e){document.getElementById('result').textContent='FAIL '+e.stack;}})();`;
-try {
- const script=ts.transpileModule(setup+section+tests,{compilerOptions:{target:ts.ScriptTarget.ES2020}}).outputText;
+(async()=>{try {
+ const script=ts.transpileModule(require("./i18n-test-source.cjs")+setup+section+tests,{compilerOptions:{target:ts.ScriptTarget.ES2020}}).outputText;
  const file=path.join(temp,'test.html');fs.writeFileSync(file,'<!doctype html><div id="file-links-feedback" hidden></div><div id="file-links-warning" hidden></div><div id="file-links-list"></div><pre id="result">RUNNING</pre><script>'+script+'</script>');
  const chrome=process.env.MAILNOTES_TEST_CHROME || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
- const dom=execFileSync(chrome,['--headless','--user-data-dir='+path.join(temp,'profile'),'--virtual-time-budget=10000','--dump-dom',pathToFileURL(file).href],{encoding:'utf8',timeout:20000,stdio:['ignore','pipe','pipe']});
- const result=dom.match(/<pre id="result">([\s\S]*?)<\/pre>/)?.[1];if(!result?.startsWith('PASS '))throw Error(result||'Browser test did not finish');console.log(result);
-}finally{fs.rmSync(temp,{recursive:true,force:true});}
+ const result=await runBrowserFixture({chrome,url:pathToFileURL(file).href,profile:path.join(temp,'profile'),complete:'PASS persistent window'});
+ console.log(result);
+}finally{fs.rmSync(temp,{recursive:true,force:true});}})().catch(error=>{console.error(error);process.exitCode=1;});
