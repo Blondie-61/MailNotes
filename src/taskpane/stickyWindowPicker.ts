@@ -25,7 +25,7 @@ export function buildWindowPicker(body: HTMLDivElement, actions: HTMLDivElement,
   if (!Array.isArray(rule.targets) && (rule.appId || rule.titleContains)) {
     const t: Target = { appId: rule.appId || '', appName: rule.appName || rule.appId || uiText("stickyWindowPicker.beliebige-app"), title: rule.titleContains || '', path: '', windowId: '', titleMatch: 'contains' };selected.set(key(t), t);
   }
-  function updateCount() { status.textContent = `${selected.size} ausgewählt · ${total} Fenster`; }
+  function updateCount() { status.textContent = uiText("extra.window-count", { selected: selected.size, total }); }
   function label(t: Target) { return t.title || (t.path ? t.path.split(/[\\/]/).filter(Boolean).pop() || t.path : uiText("stickyWindowPicker.fenster-ohne-titel")); }
   function paint() {
     const filter = query.value.trim().toLocaleLowerCase();list.replaceChildren();

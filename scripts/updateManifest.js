@@ -5,9 +5,9 @@ const path = require("path");
 
 const config = require("../mailnotes.config");
 
+// Update the source manifest only. Pages must receive a complete sealed package.
 const manifestFiles = [
   path.join(__dirname, "..", "manifest.xml"),
-  path.join(__dirname, "..", "docs", "manifest.xml"),
 ];
 
 for (const manifestFile of manifestFiles) {

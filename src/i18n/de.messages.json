@@ -388,5 +388,22 @@
   "outlook.reminder-count-completed-one": "{count} erledigte Wiedervorlage",
   "outlook.reminder-count-completed-other": "{count} erledigte Wiedervorlagen",
   "outlook.reminder-count-active-one": "{count} offene Wiedervorlage",
-  "outlook.reminder-count-active-other": "{count} offene Wiedervorlagen"
+  "outlook.reminder-count-active-other": "{count} offene Wiedervorlagen",
+  "language.label": "Sprache",
+  "language.system": "Systemsprache",
+  "language.save-note-first": "Bitte zuerst die Notiz speichern.",
+  "language.save-failed": "Die Sprache konnte nicht gespeichert werden.",
+  "language.saved-restart": "Sprache gespeichert. Bitte den Agenten neu starten und das Taskpane erneut öffnen. Die Notizinhalte bleiben erhalten.",
+  "extra.saved": "Gespeichert.",
+  "extra.favourites-loading": "Favoriten …",
+  "extra.agent-error": "MailNotesAgent-Fehler: ",
+  "extra.invalid-json": "GET /note: Ungültige JSON-Antwort – ",
+  "extra.files-linked": "Diese Dateien sind bereits verknüpft.",
+  "extra.window-count": "{selected} ausgewählt · {total} Fenster",
+  "language.restart-title": "Sprache geändert",
+  "language.restart-question": "Damit die neue Sprache überall erscheint, müssen MailNotes Agent und das Outlook-Taskpane neu geladen werden. Agent und Outlook jetzt neu starten? Outlook fragt gegebenenfalls nach offenen Entwürfen.",
+  "language.restart-yes": "Jetzt neu starten",
+  "language.restart-no": "Später",
+  "language.restarting": "Agent und Outlook werden neu gestartet …",
+  "language.restart-failed": "Der Neustart konnte nicht gestartet werden. Bitte Agent und Outlook selbst neu starten."
 }

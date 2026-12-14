@@ -1,3 +1,4 @@
+import { setupLanguageSettings } from "./languageSettings";
 import { uiText, uiLocale } from "../i18n";
 import { initializeStickyNotes, setStickySupported, setupStickyEditor, refreshStickyState } from "./stickyNotes";
 import { nativeStickyId, nativeEditorMode, nativeEditorToken, nativeEditorInitialState, nativeEditorRequest, setNativeEditorFeedback } from "./nativeEditorBridge";
@@ -4391,7 +4392,7 @@ async function refreshSearchForCurrentState(): Promise<void> {
 
 async function loadFavorites(): Promise<void> {
   const sequence = ++searchSequence;
-  setText("search-status", "Favoriten …");
+  setText("search-status", uiText("extra.favourites-loading"));
 
   try {
     const response = await fetch(AgentUrl + "/favorites?limit=100");
@@ -4479,6 +4480,7 @@ function setupDatabasePathButton(): void {
 }
 
 function setupInfoPanel(): void {
+  setupLanguageSettings(AgentUrl, async () => !currentMailNotesId || await requestAutosave(true));
   const button = document.getElementById("btn-info");
   const card = document.getElementById("info-card");
 
@@ -5460,7 +5462,7 @@ async function loadNote(
 
     setEditorText(
       "note-content",
-      "MailNotesAgent-Fehler: " + errorMessage
+      uiText("extra.agent-error") + errorMessage
     );
 
     setEditorText(
@@ -5837,7 +5839,7 @@ async function getNote(
     return JSON.parse(responseText);
   } catch {
     throw new Error(
-      "GET /note: Ungültige JSON-Antwort – " +
+      uiText("extra.invalid-json") +
       responseText
     );
   }
@@ -7660,7 +7662,7 @@ function formatDate(
 
   return date
     .toLocaleString(
-      "de-DE",
+      uiLocale,
       {
         year: "numeric",
         month: "2-digit",
@@ -8318,7 +8320,7 @@ async function initializeNativeEditorRuntime(): Promise<void> {
           document.getElementById("native-editor-discard")?.hidden !== false) {
         lastFeedback = state.feedback;
         if (state.feedback)
-          setNativeEditorFeedback(state.feedback, filesChanged || state.feedback === "Diese Dateien sind bereits verknüpft.");
+          setNativeEditorFeedback(state.feedback, filesChanged || state.feedback === uiText("extra.files-linked"));
       }
       if (state.closeRequested && state.closeRevision > closeRevision) { closeRevision = state.closeRevision;await finishNativeEditor(); }
     } catch (error) {

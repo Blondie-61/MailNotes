@@ -60,11 +60,11 @@ export class NoteAutoLockClient {
     if (!this.supported || this.settingBusy) return;
     const input = document.getElementById("auto-lock-enabled") as HTMLInputElement | null;
     const wanted = input?.checked === true, sequence = ++this.sequence;
-    this.settingBusy = true;this.paint();this.status("Speichert …");
+    this.settingBusy = true;this.paint();this.status(uiText("outlook.speichert"));
     try {
       const enabled = await this.request(wanted);
       if (sequence !== this.sequence || !this.supported) return;
-      this.enabled = enabled;this.dirtyKey = "";this.status("Gespeichert.");
+      this.enabled = enabled;this.dirtyKey = "";this.status(uiText("extra.saved"));
     } catch { if (sequence === this.sequence) this.status(uiText("noteAutoLock.einstellung-konnte-nicht-gespeichert-werden")); }
     finally { this.settingBusy = false;this.paint(); }
   }

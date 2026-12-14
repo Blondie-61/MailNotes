@@ -2,6 +2,7 @@ const fs=require('fs'),path=require('path'),os=require('os'),http=require('http'
 const root=path.resolve(__dirname,'..');
 (async()=>{const temp=fs.mkdtempSync(path.join(os.tmpdir(),'mn-native-editor-'));let server;
 try {
+ let language=process.env.MN_LANGUAGE || 'de';let languageWrites=0;let languageRestarts=0;
  let savedTitle='Neue Haftnotiz', filePickerCalls=0;
  let attentionRevision=0;
  let modifiedAt='2026-12-08T08:00:00Z';
@@ -13,7 +14,10 @@ try {
  const identity={mailNotesId:'note-A',messageId:'<native@example.invalid>',itemId:'stored-item',conversationId:'conv',mailboxAddress:'test@example.invalid',subject:'Editor-Test',senderName:'Test',senderAddress:'sender@example.invalid',mailDate:'2026-12-08T08:00:00Z'};
  if(sourceTitleTest){identity.subject=initialTitle;policy.reminderUtc='2026-12-09T08:00:00Z';}
  if(standalone)Object.assign(identity,{messageId:'sticky:note-A',itemId:'',conversationId:'',mailboxAddress:'',subject:initialTitle,senderName:'',senderAddress:''});
+ if(process.env.MN_LANGUAGE){identity.subject='Notiz';content='**Notiz** #Software @Steffen Krause';}
  const test=`
+ const languageMode=${Boolean(process.env.MN_LANGUAGE)};
+ const language=${JSON.stringify(process.env.MN_LANGUAGE||"de")};
  const standalone=${standalone};
  const sourceTitleTest=${sourceTitleTest};
  const initialTitle=${JSON.stringify(initialTitle)};
@@ -27,6 +31,35 @@ try {
  window.addEventListener('load',async()=>{try{
  await until(async()=>{return(await(await fetch('/test/state')).json()).ready},'sticky not ready');
  assert(document.documentElement.classList.contains('desktop-sticky'),'sticky appearance missing');
+ if(languageMode){
+   const expected={de:{note:'Notiz',bold:'Fett',ghost:'Deckkraft & Ghostmode',opacity:'Deckkraft',cancel:'Abbrechen'},en:{note:'Note',bold:'Bold',ghost:'Opacity & Ghostmode',opacity:'Opacity',cancel:'Cancel'},nl:{note:'Notitie',bold:'Vet',ghost:'Dekking & spookmodus',opacity:'Dekking',cancel:'Annuleren'}}[language];
+   assert(document.documentElement.lang===language,'HTML language must follow agent');
+   assert(document.querySelector('[data-md-format="**"]').getAttribute('aria-label')===expected.bold,'static toolbar must be translated');
+   assert(document.getElementById('note-markdown-view').textContent.includes('Notiz'),'user note content must not be translated');
+   assert(document.querySelector('#note-card .section-title').textContent==='Notiz','a user title equal to a UI label must not be translated');
+   const ghost=document.querySelector('[aria-label="'+expected.ghost+'"]');assert(ghost,'dynamic ghost action must be translated');ghost.click();
+   await until(()=>document.querySelector('[data-appearance=opacity]'),'translated appearance dialog missing');
+   assert(document.querySelector('dialog').textContent.includes(expected.opacity),'dialog labels must be translated');
+   assert(Array.from(document.querySelectorAll('dialog button')).some(b=>b.textContent===expected.cancel),'cancel must be translated');
+   Array.from(document.querySelectorAll('dialog button')).find(b=>b.textContent===expected.cancel).click();
+   const languageSelect=document.getElementById('interface-language');
+   assert(languageSelect,'shared language setting must be initialized');
+   assert(languageSelect.options.length===4,'system and three explicit languages');
+   const target=language==='en'?'nl':'en';languageSelect.value=target;languageSelect.dispatchEvent(new Event('change'));
+   await until(async()=>{const state=await(await fetch('/test/state')).json();return state.languageWrites===1&&state.language===target},'language selection must persist through guarded request');
+   await until(()=>document.getElementById('language-restart-dialog'),'restart dialog must appear');
+   assert(document.getElementById('language-restart-dialog').textContent.includes(target==='nl'?'Taal gewijzigd':'Language changed'),'restart prompt must use NEW language');
+   document.getElementById('language-restart-later').click();
+   assert(!document.getElementById('language-restart-dialog'),'later must dismiss restart prompt');
+   assert((await(await fetch('/test/state')).json()).languageRestarts===0,'later cannot request restart');
+   languageSelect.value=language;languageSelect.dispatchEvent(new Event('change'));
+   await until(()=>document.getElementById('language-restart-dialog'),'second restart dialog');
+   document.getElementById('language-restart-now').click();
+   await until(async()=>(await(await fetch('/test/state')).json()).languageRestarts===1,'yes must request guarded native restart');
+   assert(document.getElementById('note-markdown-view').textContent.includes('Notiz'),'saving language must preserve note');
+   document.getElementById('result').textContent='PASS language '+language+': static template, runtime messages, dialog, shared preference and untouched content/title';return;
+ }
+
  if(attentionMode){
    const app=document.getElementById('app');
    const animate=app.animate.bind(app);
@@ -162,6 +195,7 @@ try {
  }
  await until(()=>document.getElementById('file-links-list').textContent.includes('Reference.pdf'),'copied file link not displayed');
  const header=document.querySelector('.note-title-row'),actions=document.querySelector('.sticky-actions');
+
  // The status bar only uses space while a message is present.
  const footer=document.getElementById('native-editor-footer'),saveStatus=document.getElementById('autosave-status'),feedback=document.getElementById('native-editor-feedback');
  assert(getComputedStyle(footer).display==='none'&&footer.getBoundingClientRect().height===0,'an idle sticky must give up the entire footer space');
@@ -366,7 +400,9 @@ try {
   let input={};try{input=req.headers['content-type']?.includes('application/json')?JSON.parse(body||'{}'):Object.fromEntries(new URLSearchParams(body))}catch{}
   const reply=(data,status=200)=>{res.writeHead(status,{'Content-Type':'application/json'});res.end(JSON.stringify(data))};
   if(url.pathname==='/test/attention'){attentionRevision++;return reply({ok:true})}
-  if(url.pathname==='/test/state')return reply({savedTitle,ready,closed,saves,content,locked,mailRequests,color,topmost,originalWrites,collapsed,drags,deleted,policy,popupExpanded,popupCalls,images:Object.fromEntries(images),imagePickerCalls,opacity,ghost,appearanceWhileExpanded});
+  if(url.pathname==='/language/restart'){if(req.method!=='POST'||req.headers['x-mailnotes-language']!=='1')return reply({error:'missing_header'},403);languageRestarts++;return reply({ok:true});}
+  if(url.pathname==='/language'){if(req.method==='POST'){if(req.headers['x-mailnotes-language']!=='1')return reply({error:'missing_header'},403);if(!['auto','de','en','nl'].includes(input.language))return reply({error:'invalid_language'},400);language=input.language;languageWrites++;}return reply({selected:language,language,activeLanguage:language,restartRequired:false});}
+  if(url.pathname==='/test/state')return reply({language,languageWrites,languageRestarts,savedTitle,ready,closed,saves,content,locked,mailRequests,color,topmost,originalWrites,collapsed,drags,deleted,policy,popupExpanded,popupCalls,images:Object.fromEntries(images),imagePickerCalls,opacity,ghost,appearanceWhileExpanded});
   if(url.pathname==='/test/ghost-recover'){ghost=false;return reply({ok:true})}
   if(url.pathname==='/test/drop'){filesRevision++;files=[{id:'f1',name:'reference.pdf',path:'/tmp/reference.pdf',platform:'macos',local:true}];return reply({ok:true})}
   if(url.pathname==='/test/fail'){failSave=true;return reply({ok:true})}if(url.pathname==='/test/recover'){failSave=false;return reply({ok:true})}
@@ -430,7 +466,7 @@ try {
  });
  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
  const url='http://127.0.0.1:'+server.address().port+'/editor.html?nativeEditor=session-token&sticky=test-sticky';
- const complete=process.env.MN_STICKY_ATTENTION_TEST==='1'?'PASS sticky attention':sourceTitleTest?'PASS title layout':standalone?'PASS standalone sticky':process.env.MN_STICKY_APPEARANCE_TEST?'PASS sticky appearance':process.env.MN_STICKY_IMAGES_TEST?'PASS sticky images':'PASS sticky page';
+ const complete=process.env.MN_LANGUAGE?'PASS language '+process.env.MN_LANGUAGE:process.env.MN_STICKY_ATTENTION_TEST==='1'?'PASS sticky attention':sourceTitleTest?'PASS title layout':standalone?'PASS standalone sticky':process.env.MN_STICKY_APPEARANCE_TEST?'PASS sticky appearance':process.env.MN_STICKY_IMAGES_TEST?'PASS sticky images':'PASS sticky page';
  if(process.env.MN_WEBKIT_FIXTURE){
    const execFile=require('util').promisify(require('child_process').execFile);
    try { console.log((await execFile(process.env.MN_WEBKIT_FIXTURE,[url,complete],{timeout:35000})).stdout.trim()); }

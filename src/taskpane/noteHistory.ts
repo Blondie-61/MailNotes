@@ -122,7 +122,7 @@ export class NoteHistoryClient {
   private async toggle() {
     if (this.settingBusy) return;
     const checkbox = document.getElementById("versioning-enabled") as HTMLInputElement;
-    const requested = checkbox.checked;this.settingBusy = true;this.paint();this.status("Speichert …");
+    const requested = checkbox.checked;this.settingBusy = true;this.paint();this.status(uiText("outlook.speichert"));
     try {
       if (!await this.options.flush()) throw new Error(uiText("noteHistory.die-aktuelle-notiz-konnte-noch-nicht-gespeichert"));
       const setting = await this.request("/versioning", { enabled: requested ? "1" : "0" });

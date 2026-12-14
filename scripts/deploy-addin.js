@@ -12,7 +12,7 @@ try {
   }
   const source = path.resolve(__dirname, "../dist");
   packageTools.seal(source);
-  if (process.platform === "darwin") {
+  if (process.platform === "darwin" && process.env.MAILNOTES_SKIP_DEPLOY !== "1") {
     const target = path.join(os.homedir(), "Library/Application Support/MailNotes/Addin");
     packageTools.deploy(source, target);
     console.log("MailNotes Add-in installiert: " + target);

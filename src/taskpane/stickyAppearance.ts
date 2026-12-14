@@ -10,7 +10,7 @@ export async function editStickyAppearance(options: {
   let chosen: Appearance | undefined;
   await options.expanded(async () => {
     const state = await options.request('/sticky/session');
-    await dialog('Deckkraft & Ghostmode', (body, actions, finish, error) => {
+    await dialog(uiText("stickyNotes.deckkraft-ghostmode"), (body, actions, finish, error) => {
       const label = document.createElement('label');label.className = 'sticky-policy-field';
       const caption = document.createElement('span');caption.textContent = uiText("stickyAppearance.deckkraft");
       const opacity = document.createElement('select');opacity.dataset.appearance = 'opacity';

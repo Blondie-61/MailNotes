@@ -64,9 +64,9 @@ module.exports = async (env, options) => {
 
     entry: {
       polyfill: ["core-js/stable", "regenerator-runtime/runtime"],
-      taskpane: ["./src/taskpane/taskpane.ts", "./src/taskpane/taskpane.html"],
+      taskpane: ["./src/taskpane/bootstrap.ts", "./src/taskpane/taskpane.html"],
       commands: "./src/commands/commands.ts",
-      "sticky-manager": "./src/taskpane/sticky-manager.ts",
+      "sticky-manager": "./src/taskpane/managerBootstrap.ts",
     },
 
     output: {

@@ -52,10 +52,10 @@ export class IconAppearanceClient {
     const select = document.getElementById("icon-style") as HTMLSelectElement | null;
     const requested = select?.value;
     if (requested !== "monochrome" && requested !== "color") { this.paint();return; }
-    this.busy = true;const sequence = ++this.sequence;this.paint();this.status("Speichert …");
+    this.busy = true;const sequence = ++this.sequence;this.paint();this.status(uiText("outlook.speichert"));
     try {
       const result = await this.request(requested);
-      if (sequence === this.sequence && this.supported) { this.style = result.iconStyle;this.paintUpdate(result.updateAvailable);this.status("Gespeichert."); }
+      if (sequence === this.sequence && this.supported) { this.style = result.iconStyle;this.paintUpdate(result.updateAvailable);this.status(uiText("extra.saved")); }
     } catch { if (sequence === this.sequence) this.status(uiText("iconAppearance.symbolauswahl-konnte-nicht-gespeichert-werden-bitte-erneut")); }
     finally { this.busy = false;this.paint(); }
   }

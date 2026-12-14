@@ -37,7 +37,8 @@
     "test:appearance": "node scripts/test-icon-appearance.cjs",
     "test:note-lock": "node scripts/test-note-lock.cjs",
     "test:auto-lock": "node scripts/test-note-auto-lock.cjs",
-    "test:native-editor": "node scripts/test-note-editor-client.cjs && node scripts/test-native-editor.cjs"
+    "test:native-editor": "node scripts/test-note-editor-client.cjs && node scripts/test-native-editor.cjs",
+    "test:i18n": "node scripts/test-i18n.cjs"
   },
   "dependencies": {
     "core-js": "^3.36.0",
