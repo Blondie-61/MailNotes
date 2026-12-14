@@ -2,7 +2,7 @@ const fs=require('fs'),path=require('path'),os=require('os'),http=require('http'
 const root=path.resolve(__dirname,'..');
 (async()=>{const temp=fs.mkdtempSync(path.join(os.tmpdir(),'mn-native-editor-'));let server;
 try {
- let language=process.env.MN_LANGUAGE || 'de';let languageWrites=0;let languageRestarts=0;
+ let language=process.env.MN_LANGUAGE || 'de';let languageWrites=0;let languageRestarts=0;let externalRequests=[];
  let savedTitle='Neue Haftnotiz', filePickerCalls=0;
  let attentionRevision=0;
  let modifiedAt='2026-12-08T08:00:00Z';
@@ -15,6 +15,7 @@ try {
  if(sourceTitleTest){identity.subject=initialTitle;policy.reminderUtc='2026-12-09T08:00:00Z';}
  if(standalone)Object.assign(identity,{messageId:'sticky:note-A',itemId:'',conversationId:'',mailboxAddress:'',subject:initialTitle,senderName:'',senderAddress:''});
  if(process.env.MN_LANGUAGE){identity.subject='Notiz';content='**Notiz** #Software @Steffen Krause';}
+ if(process.env.MN_STICKY_LINKS_TEST)content='[2x10:](https://example.invalid/zigarettenbox?a=1&b=2) [Mail](mailto:test@example.invalid)';
  const test=`
  const languageMode=${Boolean(process.env.MN_LANGUAGE)};
  const language=${JSON.stringify(process.env.MN_LANGUAGE||"de")};
@@ -31,6 +32,20 @@ try {
  window.addEventListener('load',async()=>{try{
  await until(async()=>{return(await(await fetch('/test/state')).json()).ready},'sticky not ready');
  assert(document.documentElement.classList.contains('desktop-sticky'),'sticky appearance missing');
+ if(${Boolean(process.env.MN_STICKY_LINKS_TEST)}){
+   const view=document.getElementById('note-markdown-view');
+   const links=view.querySelectorAll('a.note-markdown-link');assert(links.length===2,'web and mailto Markdown links must render');
+   assert(links[0].textContent==='2x10:','punctuation in link label must be preserved');
+   const handled=links[0].dispatchEvent(new MouseEvent('click',{bubbles:true,cancelable:true}));
+   assert(!handled,'native preview must intercept target=_blank links before the WebView popup path');
+   await until(async()=>(await(await fetch('/test/state')).json()).externalRequests.length===1,'web link must use native host API');
+   links[1].click();await until(async()=>(await(await fetch('/test/state')).json()).externalRequests.length===2,'mailto must use native host API');
+   const state=await(await fetch('/test/state')).json();assert(state.externalRequests[0].url==='https://example.invalid/zigarettenbox?a=1&b=2','URL query must be preserved');
+   assert(state.externalRequests[1].url==='mailto:test@example.invalid','mailto target preserved');
+   assert(state.externalRequests.every(r=>r.id==='test-sticky'&&r.token==='session-token'),'native identity/session must be preserved');
+   assert(!view.hidden&&document.getElementById('note-content').hidden,'opening links must keep preview mode');assert(state.saves.length===0,'opening links must not edit the note');
+   document.getElementById('result').textContent='PASS sticky links: web/mailto, native host handoff, identity, unchanged preview and note';return;
+ }
  if(languageMode){
    const expected={de:{note:'Notiz',bold:'Fett',ghost:'Deckkraft & Ghostmode',opacity:'Deckkraft',cancel:'Abbrechen'},en:{note:'Note',bold:'Bold',ghost:'Opacity & Ghostmode',opacity:'Opacity',cancel:'Cancel'},nl:{note:'Notitie',bold:'Vet',ghost:'Dekking & spookmodus',opacity:'Dekking',cancel:'Annuleren'}}[language];
    assert(document.documentElement.lang===language,'HTML language must follow agent');
@@ -402,7 +417,8 @@ try {
   if(url.pathname==='/test/attention'){attentionRevision++;return reply({ok:true})}
   if(url.pathname==='/language/restart'){if(req.method!=='POST'||req.headers['x-mailnotes-language']!=='1')return reply({error:'missing_header'},403);languageRestarts++;return reply({ok:true});}
   if(url.pathname==='/language'){if(req.method==='POST'){if(req.headers['x-mailnotes-language']!=='1')return reply({error:'missing_header'},403);if(!['auto','de','en','nl'].includes(input.language))return reply({error:'invalid_language'},400);language=input.language;languageWrites++;}return reply({selected:language,language,activeLanguage:language,restartRequired:false});}
-  if(url.pathname==='/test/state')return reply({language,languageWrites,languageRestarts,savedTitle,ready,closed,saves,content,locked,mailRequests,color,topmost,originalWrites,collapsed,drags,deleted,policy,popupExpanded,popupCalls,images:Object.fromEntries(images),imagePickerCalls,opacity,ghost,appearanceWhileExpanded});
+  if(url.pathname==='/sticky/external-open'){if(req.method!=='POST'||req.headers['x-mailnotes-editor-session']!=='session-token'||req.headers['x-mailnotes-sticky']!=='1')return reply({error:'missing_native_owner_header'},403);externalRequests.push(input);return reply({ok:true});}
+  if(url.pathname==='/test/state')return reply({externalRequests,language,languageWrites,languageRestarts,savedTitle,ready,closed,saves,content,locked,mailRequests,color,topmost,originalWrites,collapsed,drags,deleted,policy,popupExpanded,popupCalls,images:Object.fromEntries(images),imagePickerCalls,opacity,ghost,appearanceWhileExpanded});
   if(url.pathname==='/test/ghost-recover'){ghost=false;return reply({ok:true})}
   if(url.pathname==='/test/drop'){filesRevision++;files=[{id:'f1',name:'reference.pdf',path:'/tmp/reference.pdf',platform:'macos',local:true}];return reply({ok:true})}
   if(url.pathname==='/test/fail'){failSave=true;return reply({ok:true})}if(url.pathname==='/test/recover'){failSave=false;return reply({ok:true})}
@@ -466,7 +482,7 @@ try {
  });
  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
  const url='http://127.0.0.1:'+server.address().port+'/editor.html?nativeEditor=session-token&sticky=test-sticky';
- const complete=process.env.MN_LANGUAGE?'PASS language '+process.env.MN_LANGUAGE:process.env.MN_STICKY_ATTENTION_TEST==='1'?'PASS sticky attention':sourceTitleTest?'PASS title layout':standalone?'PASS standalone sticky':process.env.MN_STICKY_APPEARANCE_TEST?'PASS sticky appearance':process.env.MN_STICKY_IMAGES_TEST?'PASS sticky images':'PASS sticky page';
+ const complete=process.env.MN_STICKY_LINKS_TEST?'PASS sticky links':process.env.MN_LANGUAGE?'PASS language '+process.env.MN_LANGUAGE:process.env.MN_STICKY_ATTENTION_TEST==='1'?'PASS sticky attention':sourceTitleTest?'PASS title layout':standalone?'PASS standalone sticky':process.env.MN_STICKY_APPEARANCE_TEST?'PASS sticky appearance':process.env.MN_STICKY_IMAGES_TEST?'PASS sticky images':'PASS sticky page';
  if(process.env.MN_WEBKIT_FIXTURE){
    const execFile=require('util').promisify(require('child_process').execFile);
    try { console.log((await execFile(process.env.MN_WEBKIT_FIXTURE,[url,complete],{timeout:35000})).stdout.trim()); }

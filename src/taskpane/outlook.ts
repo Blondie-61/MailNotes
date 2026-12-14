@@ -1371,7 +1371,17 @@ function setupNoteMarkdownViewEvents(editor: HTMLElement, markdownView: HTMLElem
       }
       return;
     }
-    if (event.target instanceof Element && event.target.closest("a.note-markdown-link")) return;
+    const link = event.target instanceof Element
+      ? event.target.closest<HTMLAnchorElement>("a.note-markdown-link") : null;
+    if (link) {
+      if (nativeEditorMode) {
+        // Native WebViews do not all create target=_blank windows. Use the
+        // existing host bridge so the URL opens in the system browser.
+        event.preventDefault();
+        window.open(link.href, "_blank");
+      }
+      return;
+    }
     showNoteMarkdownEditor();
   });
   markdownView.addEventListener("dblclick", (event) => {
