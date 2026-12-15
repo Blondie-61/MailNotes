@@ -405,5 +405,15 @@
   "language.restart-yes": "Nu opnieuw starten",
   "language.restart-no": "Later",
   "language.restarting": "De agent en Outlook worden opnieuw gestart …",
-  "language.restart-failed": "Het opnieuw starten kon niet worden gestart. Start de agent en Outlook zelf opnieuw."
+  "language.restart-failed": "Het opnieuw starten kon niet worden gestart. Start de agent en Outlook zelf opnieuw.",
+  "stickyLinks.actions": "Notitielinks",
+  "stickyLinks.remember": "Notitielink onthouden",
+  "stickyLinks.insert": "Onthouden link invoegen",
+  "stickyLinks.remembered": "Notitielink onthouden.",
+  "stickyLinks.no-buffer": "Geen link onthouden.",
+  "stickyLinks.desktop-only": "Notitielinks zijn alleen beschikbaar in bureaubladnotities.",
+  "stickyLinks.linked-note": "Gekoppelde notitie",
+  "stickyLinks.desktop-note": "Bureaubladnotitie",
+  "stickyLinks.missing": "De gekoppelde bureaubladnotitie bestaat niet meer.",
+  "stickyLinks.backlinks": "Terugverwijzingen ({count})"
 }

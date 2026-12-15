@@ -1,3 +1,4 @@
+import { isStickyLink, paintStickyLinkLabel, resolveStickyLink, openStickyLink, refreshStickyBacklinks } from './stickyLinks';
 import { setupLanguageSettings } from "./languageSettings";
 import { uiText, uiLocale } from "../i18n";
 import { initializeStickyNotes, setStickySupported, setupStickyEditor, refreshStickyState } from "./stickyNotes";
@@ -5856,6 +5857,17 @@ async function getNote(
 }
 
 
+async function insertBufferedDesktopLink(): Promise<void> {
+  const value = await getBufferedMailLink();
+  if (!value) throw new Error(uiText('stickyLinks.no-buffer'));
+  const links = getLinks();
+  if (links.includes(value)) throw new Error(uiText('outlook.dieser-link-ist-bereits-vorhanden'));
+  links.push(value);setLinks(links);await renderLinks();
+  autosaveRevision++;autosavePendingSnapshot = createNoteSaveSnapshot(autosaveRevision);
+  if (!await requestAutosave(true)) throw new Error(uiText('outlook.link-hinzugefugt-speichern-fehlgeschlagen'));
+  setNativeEditorFeedback(uiText('outlook.link-hinzugefugt'), true);
+}
+
 async function addLinkFromInput() {
   if (noteLock.readOnly) return;
   const input =
@@ -5880,6 +5892,8 @@ async function addLinkFromInput() {
 
     value = bufferedLink;
   }
+
+  if (isStickyLink(value) && !nativeStickyId) { setText('mail-link-status', uiText('stickyLinks.desktop-only'));return; }
 
   const links =
     getLinks();
@@ -6233,6 +6247,7 @@ async function renderLinks(
 
     title.textContent =
       getLinkCaption(url);
+    if (isStickyLink(url)) paintStickyLinkLabel(title, uiText('stickyLinks.linked-note'));
 
     const subtitle =
       document.createElement("span");
@@ -6294,7 +6309,16 @@ async function renderLinks(
 
     fragment.appendChild(row);
 
-    if (
+    if (isStickyLink(url) && nativeStickyId) {
+      try {
+        const resolved = await resolveStickyLink(url);
+        if (expectedSequence !== itemChangeSequence) return;
+        paintStickyLinkLabel(title, resolved.found ? resolved.title || uiText('stickyLinks.linked-note') : uiText('stickyLinks.linked-note'));
+        open.title = resolved.found ? resolved.title : uiText('stickyLinks.missing');
+        subtitle.textContent = uiText(resolved.found ? 'stickyLinks.desktop-note' : 'stickyLinks.missing');
+        row.classList.toggle('file-link-unavailable', !resolved.found);
+      } catch { subtitle.textContent = uiText('outlook.mailnotesagent-nicht-erreichbar'); }
+    } else if (
       url
         .toLowerCase()
         .startsWith("mailnotes:")
@@ -6493,6 +6517,10 @@ async function renderBacklinks(
   mailIdentity: string,
   expectedSequence: number = itemChangeSequence
 ) {
+  if (nativeStickyId) {
+    await refreshStickyBacklinks(createCopyButton, undefined, true);return;
+  }
+
   const section =
     document.getElementById(
       "backlinks-section"
@@ -6776,6 +6804,10 @@ function setLinks(
 function openLink(
   url: string
 ) {
+  if (isStickyLink(url)) {
+    if (!nativeStickyId) { setText('mail-link-status', uiText('stickyLinks.desktop-only'));return; }
+    void openStickyLink(url);return;
+  }
   if (
     url
       .toLowerCase()
@@ -7366,6 +7398,10 @@ async function setLinkBuffer(
 }
 
 async function getBufferedMailLink(): Promise<string> {
+  if (nativeStickyId && nativeEditorInitialState?.supportsNoteLinks === true) {
+    const buffer = await nativeEditorRequest('/editor/note-link/buffer');
+    return buffer.found && typeof buffer.url === 'string' ? buffer.url : '';
+  }
   try {
     setText(
       "mail-link-status",
@@ -8322,6 +8358,7 @@ async function initializeNativeEditorRuntime(): Promise<void> {
     try {
       const state = await nativeEditorRequest("/editor/session");
       refreshStickyState(state);
+      if (nativeStickyId) void refreshStickyBacklinks(createCopyButton, state.backlinksRevision);
       if (nativeStickyId && typeof state.modifiedAt === "string")
         setText("note-modified", formatDate(state.modifiedAt));
       const filesChanged = state.filesRevision !== filesRevision;
@@ -8338,10 +8375,11 @@ async function initializeNativeEditorRuntime(): Promise<void> {
       const discard = document.getElementById("native-editor-discard");if (discard) discard.hidden = false;
     } finally { polling = false; }
   }, 600);
-  saveNativeStickyTitle = setupStickyEditor({ close: () => finishNativeEditor(), flush: () => requestAutosave(true), mailId: () => currentMailNotesId,
+  saveNativeStickyTitle = setupStickyEditor({ insertBufferedLink: insertBufferedDesktopLink, close: () => finishNativeEditor(), flush: () => requestAutosave(true), mailId: () => currentMailNotesId,
     confirmDelete: () => confirmNoteDeletion(uiText("outlook.haftnotiz-wirklich-loschen"),
       nativeEditorInitialState?.sourceMailId === ""
         ? uiText("outlook.diese-haftnotiz-wird-dauerhaft-geloscht")
         : uiText("outlook.diese-eigenstandige-kopie-wird-dauerhaft-geloscht-die")) });
   await nativeEditorRequest("/editor/ready", {});
+  if (nativeStickyId) window.addEventListener("focus", () => { void renderLinks();void refreshStickyBacklinks(createCopyButton, undefined, true); });
 }

@@ -1,3 +1,4 @@
+import { editStickyLinks, stickyLinkIcon } from './stickyLinks';
 import { uiText } from "../i18n";
 import { editStickyAppearance } from './stickyAppearance';
 import { setupStickyPolicies, refreshStickyPolicies } from "./stickyPolicies";
@@ -198,7 +199,7 @@ function setupStickyTitle(title: HTMLElement, heading: HTMLElement, actions: HTM
   return save;
 }
 
-export function setupStickyEditor(options: { flush: () => Promise<boolean>; mailId: () => string; confirmDelete: () => Promise<boolean>; close: () => Promise<unknown> }) {
+export function setupStickyEditor(options: { flush: () => Promise<boolean>; mailId: () => string; confirmDelete: () => Promise<boolean>; close: () => Promise<unknown>; insertBufferedLink: () => Promise<void> }) {
   const card = document.getElementById("note-card"), title = document.querySelector<HTMLElement>("#note-card .section-title");
   if (!card || !nativeEditorMode || !supported) return;
   let saveTitle: (() => Promise<boolean>) | undefined;
@@ -356,6 +357,12 @@ export function setupStickyEditor(options: { flush: () => Promise<boolean>; mail
     if (nativeEditorInitialState.supportsFileLinkPicker === true) {
       const fileLink = button(uiText("stickyNotes.dateien-verknupfen"), async () => { await stickyRequest("/sticky/file-picker", {}); });
       icon(fileLink, '<path d="M10 13a5 5 0 0 0 7.1 0l2-2a5 5 0 0 0-7.1-7.1l-1.2 1.2"/><path d="M14 11a5 5 0 0 0-7.1 0l-2 2a5 5 0 0 0 7.1 7.1l1.2-1.2"/>');
+    }
+    if (nativeEditorInitialState.supportsNoteLinks === true) {
+      const noteLinks = button(uiText('stickyLinks.actions'), async () => editStickyLinks({
+        expanded, prepare: async () => (!saveTitle || await saveTitle()) && await options.flush(), insert: options.insertBufferedLink
+      }));
+      noteLinks.dataset.stickyNoteLinks = 'true';icon(noteLinks, stickyLinkIcon);
     }
     row.append(colorWrap, close);
   }

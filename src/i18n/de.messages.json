@@ -405,5 +405,15 @@
   "language.restart-yes": "Jetzt neu starten",
   "language.restart-no": "Später",
   "language.restarting": "Agent und Outlook werden neu gestartet …",
-  "language.restart-failed": "Der Neustart konnte nicht gestartet werden. Bitte Agent und Outlook selbst neu starten."
+  "language.restart-failed": "Der Neustart konnte nicht gestartet werden. Bitte Agent und Outlook selbst neu starten.",
+  "stickyLinks.actions": "Notizlinks",
+  "stickyLinks.remember": "Notiz-Link merken",
+  "stickyLinks.insert": "Gemerkten Link einfügen",
+  "stickyLinks.remembered": "Notiz-Link gemerkt.",
+  "stickyLinks.no-buffer": "Kein Link gemerkt.",
+  "stickyLinks.desktop-only": "Notizlinks stehen nur in Desktopnotizen zur Verfügung.",
+  "stickyLinks.linked-note": "Verknüpfte Notiz",
+  "stickyLinks.desktop-note": "Desktopnotiz",
+  "stickyLinks.missing": "Die verknüpfte Desktopnotiz existiert nicht mehr.",
+  "stickyLinks.backlinks": "Backlinks ({count})"
 }

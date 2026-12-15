@@ -405,5 +405,15 @@
   "language.restart-yes": "Restart now",
   "language.restart-no": "Later",
   "language.restarting": "Restarting the agent and Outlook …",
-  "language.restart-failed": "The restart could not be started. Please restart the agent and Outlook manually."
+  "language.restart-failed": "The restart could not be started. Please restart the agent and Outlook manually.",
+  "stickyLinks.actions": "Note links",
+  "stickyLinks.remember": "Remember note link",
+  "stickyLinks.insert": "Insert remembered link",
+  "stickyLinks.remembered": "Note link remembered.",
+  "stickyLinks.no-buffer": "No link remembered.",
+  "stickyLinks.desktop-only": "Note links are only available in desktop notes.",
+  "stickyLinks.linked-note": "Linked note",
+  "stickyLinks.desktop-note": "Desktop note",
+  "stickyLinks.missing": "The linked desktop note no longer exists.",
+  "stickyLinks.backlinks": "Backlinks ({count})"
 }

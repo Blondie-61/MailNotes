@@ -4,6 +4,10 @@ const root=path.resolve(__dirname,'..');
 try {
  let language=process.env.MN_LANGUAGE || 'de';let languageWrites=0;let languageRestarts=0;let externalRequests=[];
  let savedTitle='Neue Haftnotiz', filePickerCalls=0;
+ const noteLinksMode=process.env.MN_STICKY_NOTE_LINKS_TEST==='1';
+ const backlinkMode=process.env.MN_STICKY_BACKLINKS_TEST==='1';let backlinksRevision=0,backlinkItems=[],backlinkRequests=0;
+ const noteTarget='51cab944-0920-4f5e-a5e7-34672f3a01d1',noteURL='mailnotes-sticky:'+noteTarget;
+ let rememberedNote='',noteTargetTitle='Project <b>One</b>',noteTargetExists=true,noteLinkCalls=[];
  let attentionRevision=0;
  let modifiedAt='2026-12-08T08:00:00Z';
  let opacity=100,ghost=false,appearanceWhileExpanded=false;let popupExpanded=false,popupCalls=[];let images=new Map(),imagePickerCalls=0;let inventoryClosed=false,titleAccess=true;let policy={context:{enabled:false,foregroundOnly:true,appId:'',appName:'',titleContains:''},reminderUtc:'',reminderNotifiedUtc:''};let deleted=false,collapsed=false,drags=0,color='mint',topmost=false,originalWrites=0;let ready=false,closed=false,failSave=false,filesRevision=0,files=[],saves=[],revision=1,content='**Basis**',locked=false,mailRequests=[];
@@ -32,6 +36,57 @@ try {
  window.addEventListener('load',async()=>{try{
  await until(async()=>{return(await(await fetch('/test/state')).json()).ready},'sticky not ready');
  assert(document.documentElement.classList.contains('desktop-sticky'),'sticky appearance missing');
+ if(${backlinkMode}){
+   const section=document.getElementById('backlinks-section');
+   await until(async()=>(await(await fetch('/test/state')).json()).backlinkRequests>0,'initial backlinks request missing');
+   assert(section.hidden,'empty backlinks must not occupy space');
+   await pause(700);const initial=(await(await fetch('/test/state')).json()).backlinkRequests;
+   await pause(1400);assert((await(await fetch('/test/state')).json()).backlinkRequests===initial,'unchanged session polling must not rescan backlinks');
+   await fetch('/test/backlinks-add',{method:'POST'});
+   await until(()=>!section.hidden&&document.querySelectorAll('#backlinks-list a').length===2,'new references must appear without refocusing');
+   assert(section.querySelector('.backlinks-title').textContent.includes('(2)'),'backlink count missing');
+   const heading=document.querySelector('#note-card .note-title-row');heading.dispatchEvent(new MouseEvent('dblclick',{bubbles:true}));
+   await until(()=>document.documentElement.classList.contains('sticky-collapsed')&&getComputedStyle(section).display==='none','folded note must hide entire backlink section');
+   await pause(800);heading.dispatchEvent(new MouseEvent('dblclick',{bubbles:true}));
+   await until(()=>!document.documentElement.classList.contains('sticky-collapsed'),'unfold note');
+   const link=document.querySelector('#backlinks-list a');assert(link.textContent.includes('Overview <img>'),'backlink title must remain literal');assert(!link.querySelector('img'),'backlink title must not inject markup');
+   assert(link.querySelector('.note-link-icon'),'backlink needs monochrome note icon');
+   let copied='';Object.defineProperty(navigator,'clipboard',{configurable:true,value:{writeText:async value=>{copied=value}}});
+   document.querySelector('#backlinks-list .link-action').click();await until(()=>copied==='mailnotes-sticky:11111111-1111-1111-1111-111111111111','copy backlink must use source note identity');
+   assert(document.querySelectorAll('#backlinks-list .link-actions button').length===2,'backlinks must not expose destructive source edits');
+   link.click();await until(async()=>(await(await fetch('/test/state')).json()).noteLinkCalls.some(c=>c.kind==='open'&&c.url===copied),'backlink opens source through native note route');
+   await fetch('/test/backlinks-rename',{method:'POST'});await until(()=>document.querySelector('#backlinks-list').textContent.includes('Renamed overview'),'source rename must refresh automatically');
+   await fetch('/test/backlinks-remove-one',{method:'POST'});await until(()=>document.querySelectorAll('#backlinks-list a').length===1,'unlink/delete must remove source automatically');
+   await fetch('/test/backlinks-clear',{method:'POST'});await until(()=>section.hidden,'last removal must hide empty section');
+   const state=await(await fetch('/test/state')).json();assert(state.saves.length===0&&state.originalWrites===0,'backlinks must not edit source or target notes');
+   assert(state.mailRequests.length===0&&state.externalRequests.length===0,'backlinks must not open Outlook or web browser');
+   document.getElementById('result').textContent='PASS desktop backlinks: automatic refresh/count, safe titles, note icon, native source opening/copy, unlink/delete, empty state and no typing rescans';return;
+ }
+ if(${noteLinksMode}){
+   const action=document.querySelector('[data-sticky-note-links]');assert(action,'desktop note-link action missing');
+   const show=async()=>{await until(()=>!action.disabled,'note-link action still finishing');action.click();await until(()=>document.querySelector('[data-note-link-action=remember]'),'note-link dialog missing')};
+   await show();document.querySelector('[data-note-link-action=remember]').click();
+   await until(async()=>(await(await fetch('/test/state')).json()).noteLinkCalls.some(c=>c.kind==='remember'),'remember must reach native buffer');
+   await until(()=>!document.querySelector('[data-note-link-action=remember]'),'remember closes dialog');
+   await fetch('/test/note-link-buffer',{method:'POST'});
+   await show();document.querySelector('[data-note-link-action=insert]').click();
+   await until(()=>document.querySelector('#links-list .note-link-icon'),'inserted desktop link renders monochrome note icon');
+   await until(async()=>(await(await fetch('/test/state')).json()).saves.some(save=>save.links?.includes('mailnotes-sticky:51cab944-0920-4f5e-a5e7-34672f3a01d1')),'inserted link is autosaved');
+   const link=document.querySelector('#links-list .note-link-icon').closest('a');assert(link.textContent.includes('Project <b>One</b>'),'target title must remain literal');assert(!link.querySelector('b'),'title must not inject HTML');
+   link.click();await until(async()=>(await(await fetch('/test/state')).json()).noteLinkCalls.some(c=>c.kind==='open'),'click must reveal target through native route');
+   await fetch('/test/note-link-rename',{method:'POST'});window.dispatchEvent(new FocusEvent('focus'));
+   await until(()=>document.querySelector('#links-list .note-link-icon').closest('a').textContent.includes('Renamed project'),'returning to source refreshes target title');
+   await show();document.querySelector('[data-note-link-action=insert]').click();await until(()=>!document.querySelector('.sticky-policy-error').hidden,'duplicate link must show feedback');
+   assert(document.querySelectorAll('#links-list a').length===2,'duplicate insertion must not duplicate link');
+   Array.from(document.querySelectorAll('dialog .sticky-policy-actions button')).find(b=>!b.disabled).click();
+   await fetch('/test/note-link-delete',{method:'POST'});window.dispatchEvent(new FocusEvent('focus'));
+   await until(()=>document.querySelector('#links-list .file-link-unavailable'),'deleted target must remain listed with missing indicator');
+   document.querySelector('#links-list .note-link-icon').closest('a').click();await until(()=>document.getElementById('native-editor-feedback').textContent.includes('no longer exists'),'deleted target must produce short feedback');
+   const state=await(await fetch('/test/state')).json();assert(state.externalRequests.length===0&&state.mailRequests.length===0,'note links must not open browser or Outlook');
+   assert(state.noteLinkCalls.every(c=>c.id==='test-sticky'&&c.token==='session-token'),'source identity/session must be retained for all note-link operations');
+   assert(state.saves.every(save=>save.content===${JSON.stringify(content)}),'link operations must preserve source text');
+   document.getElementById('result').textContent='PASS desktop note links: remember/insert, autosave, distinct icon, safe title, native reveal, rename, duplicate and deleted target';return;
+ }
  if(${Boolean(process.env.MN_STICKY_LINKS_TEST)}){
    const view=document.getElementById('note-markdown-view');
    const links=view.querySelectorAll('a.note-markdown-link');assert(links.length===2,'web and mailto Markdown links must render');
@@ -418,7 +473,24 @@ try {
   if(url.pathname==='/language/restart'){if(req.method!=='POST'||req.headers['x-mailnotes-language']!=='1')return reply({error:'missing_header'},403);languageRestarts++;return reply({ok:true});}
   if(url.pathname==='/language'){if(req.method==='POST'){if(req.headers['x-mailnotes-language']!=='1')return reply({error:'missing_header'},403);if(!['auto','de','en','nl'].includes(input.language))return reply({error:'invalid_language'},400);language=input.language;languageWrites++;}return reply({selected:language,language,activeLanguage:language,restartRequired:false});}
   if(url.pathname==='/sticky/external-open'){if(req.method!=='POST'||req.headers['x-mailnotes-editor-session']!=='session-token'||req.headers['x-mailnotes-sticky']!=='1')return reply({error:'missing_native_owner_header'},403);externalRequests.push(input);return reply({ok:true});}
-  if(url.pathname==='/test/state')return reply({externalRequests,language,languageWrites,languageRestarts,savedTitle,ready,closed,saves,content,locked,mailRequests,color,topmost,originalWrites,collapsed,drags,deleted,policy,popupExpanded,popupCalls,images:Object.fromEntries(images),imagePickerCalls,opacity,ghost,appearanceWhileExpanded});
+  if(url.pathname==='/test/state')return reply({backlinkRequests,noteLinkCalls,rememberedNote,externalRequests,language,languageWrites,languageRestarts,savedTitle,ready,closed,saves,content,locked,mailRequests,color,topmost,originalWrites,collapsed,drags,deleted,policy,popupExpanded,popupCalls,images:Object.fromEntries(images),imagePickerCalls,opacity,ghost,appearanceWhileExpanded});
+  if(url.pathname==='/test/backlinks-add'){backlinkItems=[{id:'11111111-1111-1111-1111-111111111111',url:'mailnotes-sticky:11111111-1111-1111-1111-111111111111',title:'Overview <img>'},{id:'22222222-2222-2222-2222-222222222222',url:'mailnotes-sticky:22222222-2222-2222-2222-222222222222',title:'Second source'}];backlinksRevision++;return reply({ok:true})}
+  if(url.pathname==='/test/backlinks-rename'){backlinkItems[0].title='Renamed overview';backlinksRevision++;return reply({ok:true})}
+  if(url.pathname==='/test/backlinks-remove-one'){backlinkItems.shift();backlinksRevision++;return reply({ok:true})}
+  if(url.pathname==='/test/backlinks-clear'){backlinkItems=[];backlinksRevision++;return reply({ok:true})}
+  if(url.pathname==='/test/note-link-buffer'){rememberedNote=noteURL;return reply({ok:true})}
+  if(url.pathname==='/test/note-link-rename'){noteTargetTitle='Renamed project';return reply({ok:true})}
+  if(url.pathname==='/test/note-link-delete'){noteTargetExists=false;return reply({ok:true})}
+  if(url.pathname.startsWith('/sticky/note-link/')){
+   const values=req.method==='GET'?Object.fromEntries(url.searchParams):input;
+   if(req.headers['x-mailnotes-sticky']!=='1'||values.token!=='session-token'||values.id!=='test-sticky')return reply({message:'Session missing'},403);
+   const kind=url.pathname.split('/').pop();noteLinkCalls.push({kind,...values});
+   if(kind==='backlinks'){backlinkRequests++;return reply({revision:backlinksRevision,items:backlinkItems})}
+   if(kind==='remember'){rememberedNote='mailnotes-sticky:11111111-1111-1111-1111-111111111111';return reply({ok:true,url:rememberedNote})}
+   if(kind==='buffer')return reply({found:!!rememberedNote,url:rememberedNote,type:'sticky'});
+   if(kind==='resolve')return reply({found:noteTargetExists,type:'sticky',title:noteTargetTitle,url:values.url});
+   if(kind==='open')return reply(noteTargetExists?{ok:true}:{message:'The linked desktop note no longer exists.'},noteTargetExists?200:409);
+  }
   if(url.pathname==='/test/ghost-recover'){ghost=false;return reply({ok:true})}
   if(url.pathname==='/test/drop'){filesRevision++;files=[{id:'f1',name:'reference.pdf',path:'/tmp/reference.pdf',platform:'macos',local:true}];return reply({ok:true})}
   if(url.pathname==='/test/fail'){failSave=true;return reply({ok:true})}if(url.pathname==='/test/recover'){failSave=false;return reply({ok:true})}
@@ -441,7 +513,7 @@ try {
   if(url.pathname==='/sticky/popup'){popupExpanded=input.expanded==='1';popupCalls.push(popupExpanded);return reply({ok:true})}
   if(url.pathname==='/sticky/title'){savedTitle=input.title;return reply({title:savedTitle});}
   if(url.pathname==='/sticky/file-picker'){filePickerCalls++;filesRevision++;return reply({ok:true});}
-  if(url.pathname==='/sticky/session')return reply({supportsFileLinkPicker:standalone,supportsTitleEditing:standalone||sourceTitleTest,supportsAppearance:true,opacity,ghost,supportsNativeImages:true,supportsPopup:true,popupExpanded,windowWidth:popupExpanded?360:260,windowHeight:popupExpanded?420:120,supportsPolicies:sourceTitleTest||Boolean(process.env.MN_STICKY_POLICIES_TEST),policy,supportsCollapse:true,borderless:true,collapsed,state:closed?'closed':'open',identity,filesRevision,modifiedAt,attentionRevision,ready,closeRequested:false,closeRevision:0,color,topmost,sourceMailId:standalone?'':'source-id'});
+  if(url.pathname==='/sticky/session')return reply({supportsFileLinkPicker:standalone,supportsNoteLinks:noteLinksMode,supportsNoteBacklinks:backlinkMode,backlinksRevision,supportsTitleEditing:standalone||sourceTitleTest,supportsAppearance:true,opacity,ghost,supportsNativeImages:true,supportsPopup:true,popupExpanded,windowWidth:popupExpanded?360:260,windowHeight:popupExpanded?420:120,supportsPolicies:sourceTitleTest||Boolean(process.env.MN_STICKY_POLICIES_TEST),policy,supportsCollapse:true,borderless:true,collapsed,state:closed?'closed':'open',identity,filesRevision,modifiedAt,attentionRevision,ready,closeRequested:false,closeRevision:0,color,topmost,sourceMailId:standalone?'':'source-id'});
   if(url.pathname==='/sticky/files')return reply({ok:true,files:standalone
    ? (filePickerCalls ? [{id:'free-file',name:'Referenz.pdf',path:'/tmp/Referenz.pdf',local:true}] : [])
    : [{id:'copy-file',name:'Reference.pdf',path:'/tmp/Reference.pdf',local:true}]});
@@ -482,7 +554,7 @@ try {
  });
  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
  const url='http://127.0.0.1:'+server.address().port+'/editor.html?nativeEditor=session-token&sticky=test-sticky';
- const complete=process.env.MN_STICKY_LINKS_TEST?'PASS sticky links':process.env.MN_LANGUAGE?'PASS language '+process.env.MN_LANGUAGE:process.env.MN_STICKY_ATTENTION_TEST==='1'?'PASS sticky attention':sourceTitleTest?'PASS title layout':standalone?'PASS standalone sticky':process.env.MN_STICKY_APPEARANCE_TEST?'PASS sticky appearance':process.env.MN_STICKY_IMAGES_TEST?'PASS sticky images':'PASS sticky page';
+ const complete=backlinkMode?'PASS desktop backlinks':noteLinksMode?'PASS desktop note links':process.env.MN_STICKY_LINKS_TEST?'PASS sticky links':process.env.MN_LANGUAGE?'PASS language '+process.env.MN_LANGUAGE:process.env.MN_STICKY_ATTENTION_TEST==='1'?'PASS sticky attention':sourceTitleTest?'PASS title layout':standalone?'PASS standalone sticky':process.env.MN_STICKY_APPEARANCE_TEST?'PASS sticky appearance':process.env.MN_STICKY_IMAGES_TEST?'PASS sticky images':'PASS sticky page';
  if(process.env.MN_WEBKIT_FIXTURE){
    const execFile=require('util').promisify(require('child_process').execFile);
    try { console.log((await execFile(process.env.MN_WEBKIT_FIXTURE,[url,complete],{timeout:35000})).stdout.trim()); }
