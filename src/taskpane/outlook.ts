@@ -1,3 +1,4 @@
+import { ExchangeReceiveSettingsClient } from './exchangeReceiveSettings';
 import { isStickyLink, paintStickyLinkLabel, resolveStickyLink, openStickyLink, refreshStickyBacklinks } from './stickyLinks';
 import { setupLanguageSettings } from "./languageSettings";
 import { uiText, uiLocale } from "../i18n";
@@ -19,6 +20,7 @@ import { installFocusClickRecovery } from "./focusClickRecovery";
 const AgentUrl = MailNotesConfig.agentUrl;
 const ENABLE_LOGGING = MailNotesConfig.enableLogging;
 const iconAppearance = new IconAppearanceClient(AgentUrl);
+const exchangeReceiveSettings = new ExchangeReceiveSettingsClient(AgentUrl);
 
 let loadedNoteIdentity: CurrentMailIdentity | null = null;
 const noteHistory = new NoteHistoryClient({
@@ -321,6 +323,7 @@ async function runOutlook() {
   setupButtons();
   initializeStickyNotes(AgentUrl, url => openMailNotesLink(url));
   noteAutoLock.initialize();
+  exchangeReceiveSettings.initialize();
   noteHistory.initialize();
   iconAppearance.initialize();
   noteLock.initialize();
@@ -334,6 +337,7 @@ async function runOutlook() {
     void refreshDueCount();
     void iconAppearance.refresh();
     void noteAutoLock.refresh();
+    void exchangeReceiveSettings.refresh();
   };
   window.setInterval(refreshReminders, 30000);
   window.addEventListener("focus", refreshReminders);
@@ -4516,6 +4520,7 @@ function setupInfoPanel(): void {
       void loadDatabasePath();
       void iconAppearance.refresh();
     void noteAutoLock.refresh();
+    void exchangeReceiveSettings.refresh();
     } else {
       closeInfoPanel();
     }
@@ -5143,6 +5148,7 @@ async function supportsNoteImages(): Promise<boolean> {
     iconAppearance.setSupported(info.capabilities?.iconAppearance === true);
     noteLock.setSupported(info.capabilities?.noteLock === true);
     noteAutoLock.setSupported(info.capabilities?.noteAutoLock === true);
+    exchangeReceiveSettings.setSupported(info.capabilities?.exchangeReceiveSettings === true);
     if (!nativeEditorMode) { noteEditor.setSupported(info.capabilities?.nativeEditor === true);noteEditor.setStickySupported(info.capabilities?.stickyDirectCopy === true); }
     return info.capabilities?.noteImages === true;
   } catch {
@@ -8262,6 +8268,10 @@ function paintNoteLock(): void {
   const readOnly = noteLock.readOnly;
   const editor = document.getElementById("note-content");
   if (editor && editor.contentEditable !== String(!readOnly)) editor.contentEditable = String(!readOnly);
+  if (nativeStickyId) {
+    const title = document.querySelector<HTMLInputElement>(".sticky-title-input");if (title) title.readOnly = readOnly;
+    document.documentElement.classList.toggle("sticky-locked", readOnly);
+  }
   const links = document.getElementById("note-links") as HTMLTextAreaElement | null;
   if (links) links.readOnly = readOnly;
   for (const id of ["link-input", "btn-add-link"]) {

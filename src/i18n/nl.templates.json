@@ -141,5 +141,7 @@
   "sticky-manager.haftnotiz-wirklich-loschen": "Deze plaknotitie verwijderen?",
   "sticky-manager.diese-kopie-wird-dauerhaft-geloscht-die-ursprungliche": "Deze kopie wordt definitief verwijderd. De oorspronkelijke e-mailnotitie blijft behouden.",
   "sticky-manager.abbrechen": "Annuleren",
-  "sticky-manager.dauerhaft-loschen": "Definitief verwijderen"
+  "sticky-manager.dauerhaft-loschen": "Definitief verwijderen",
+  "taskpane.received-notes-show": "Ontvangen bureaubladnotities op de voorgrond openen",
+  "taskpane.received-notes-show-help": "Nieuwe kopieën worden geopend en schudden kort. Als deze optie uitstaat, blijven ze gesloten in het Postvak IN."
 }

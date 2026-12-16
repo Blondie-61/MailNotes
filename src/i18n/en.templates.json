@@ -141,5 +141,7 @@
   "sticky-manager.haftnotiz-wirklich-loschen": "Delete this sticky note?",
   "sticky-manager.diese-kopie-wird-dauerhaft-geloscht-die-ursprungliche": "This copy will be permanently deleted. The original email note is retained.",
   "sticky-manager.abbrechen": "Cancel",
-  "sticky-manager.dauerhaft-loschen": "Delete permanently"
+  "sticky-manager.dauerhaft-loschen": "Delete permanently",
+  "taskpane.received-notes-show": "Open received desktop notes in the foreground",
+  "taskpane.received-notes-show-help": "New copies open and briefly shake. When this option is off, they remain closed in the inbox."
 }

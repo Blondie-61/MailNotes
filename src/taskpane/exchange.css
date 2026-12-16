@@ -1,0 +1,49 @@
+
+.sticky-policy-dialog:has(> .exchange-panel) { display:flex; flex-direction:column; width:min(440px,calc(100vw - 24px)); max-height:calc(100vh - 24px); overflow:hidden; padding:18px; }
+.exchange-panel { min-width:0; min-height:0; overflow:auto; text-align:left; scrollbar-width:thin; }
+.exchange-panel [hidden] { display:none !important; }
+.exchange-panel p { font-size:12px; line-height:1.45; color:#72747b; margin:8px 0 12px; }
+.exchange-panel h4 { margin:16px 0 7px; font-size:13px; }
+.exchange-panel section[role=tabpanel] { min-height:120px; }
+.exchange-panel button { font:inherit; font-size:12px; padding:7px 10px; margin:3px 4px 3px 0; border:1px solid #d5d6dc; border-radius:7px; background:#f7f7f9; color:#34353a; cursor:pointer; }
+.exchange-panel button:hover { background:#eeeef2; }
+.exchange-panel button:focus-visible, .exchange-settings summary:focus-visible { outline:2px solid #7098bd;outline-offset:2px; }
+.exchange-panel button:disabled { opacity:.5; cursor:default; }
+.exchange-connection { padding-left:13px; position:relative; }
+.exchange-connection::before { content:''; position:absolute; width:6px; height:6px; border-radius:50%; background:#aaa; left:0; top:6px; }
+.exchange-connection.exchange-connected::before { background:#37814e; }
+.exchange-tabs { display:flex; gap:3px; padding:3px; border-radius:9px; background:#f0f0f3; margin:10px 0 12px; }
+.exchange-tabs button { flex:1 1 0; min-width:0; padding:7px 2px; margin:0; border:0; background:transparent; color:#73747b; white-space:nowrap; }
+.exchange-tabs button[aria-selected=true] { color:#25262a; background:white; box-shadow:0 1px 4px #00000014; }
+.exchange-tabs button:hover { color:#25262a; }
+.exchange-empty { text-align:center; padding:22px 10px; border:1px dashed #dedee4; border-radius:9px; background:#fafafa; }
+.exchange-item { display:flex; align-items:center; gap:10px; border-bottom:1px solid #e8e8ed; padding:12px 0; }
+.exchange-item-info { flex:1 1 0; min-width:0; }
+.exchange-item strong { display:block; font-size:13px; font-weight:600; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+
+.exchange-item small, .exchange-contact small { display:block; color:#777980; font-size:11px; margin-top:3px; overflow-wrap:anywhere; }
+.exchange-item > button { flex:0 0 auto; max-width:42%; margin:0; }
+.exchange-status { display:inline-block; padding:2px 6px; margin-top:6px; border-radius:4px; background:#f0f0f3; color:#777980; font-size:11px; }
+.exchange-status-queued { color:#986b26; background:#fbf4e7; }
+.exchange-status-delivered { color:#31734b; background:#edf6ef; }
+.exchange-status-sending { color:#356d98; background:#edf3fa; }
+.exchange-contact { border:1px solid #e2e2e8; border-radius:8px; padding:10px 12px; margin:7px 0; overflow-wrap:anywhere; }
+.exchange-contact strong { font-size:13px; }
+.exchange-field { display:block; font-size:12px; font-weight:500; margin:10px 0; }
+.exchange-field input,.exchange-field textarea,.exchange-field select { display:block; box-sizing:border-box; width:100%; min-width:0; margin-top:5px; padding:9px; border:1px solid #c7c8ce; border-radius:7px; background:#fff; color:#25262a; font:inherit; font-weight:400; }
+.exchange-field textarea { height:76px; resize:vertical; overflow-wrap:anywhere; font-size:11px; }
+.exchange-field textarea[readonly] { background:#f7f7f9; }
+.exchange-pair-modes { display:flex; gap:6px; }
+.exchange-pair-modes button { flex:1; margin:0; }
+.exchange-pair-modes button[aria-pressed=true] { color:#25262a; border-color:#a9abb5; background:#eeeef3; }
+.exchange-settings { border-top:1px solid #e5e5ea; margin-top:16px; padding-top:12px; }
+.exchange-panel details summary { cursor:pointer; color:#73747b; font-size:12px; }
+.exchange-panel details { margin-top:12px; }
+.exchange-document { display:flex; align-items:center; gap:8px; overflow-wrap:anywhere; margin:7px 0; padding:9px; border:1px solid #e5e5ea; border-radius:7px; font-size:12px; }
+.exchange-document input { flex:none; margin:0; }
+.exchange-document > span { flex:1; min-width:0; }
+.exchange-document small { color:#8a8b91; font-size:10px; }
+.sticky-policy-dialog:has(> .exchange-panel) .exchange-primary { background:#25262a; border-color:#25262a; color:white; }
+.sticky-policy-dialog:has(> .exchange-panel) .exchange-primary:disabled { opacity:.45; }
+.exchange-panel .exchange-footnote { font-size:11px; }
+@media (max-width:320px) { .sticky-policy-dialog:has(> .exchange-panel) { padding:12px; } .exchange-tabs button { font-size:11px; } .exchange-item { flex-wrap:wrap; } .exchange-item-info { flex-basis:100%; } .exchange-item > button { max-width:100%; } }

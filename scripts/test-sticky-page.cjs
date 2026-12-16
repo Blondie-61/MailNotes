@@ -4,6 +4,9 @@ const root=path.resolve(__dirname,'..');
 try {
  let language=process.env.MN_LANGUAGE || 'de';let languageWrites=0;let languageRestarts=0;let externalRequests=[];
  let savedTitle='Neue Haftnotiz', filePickerCalls=0;
+ const receivedMode=process.env.MN_STICKY_RECEIVED_REMINDER_TEST==='1';
+ const layoutMode=process.env.MN_STICKY_LINK_LAYOUT_TEST==='1';
+ const exchangeMode=process.env.MN_STICKY_EXCHANGE_TEST==='1';let sentPacket=null;
  const noteLinksMode=process.env.MN_STICKY_NOTE_LINKS_TEST==='1';
  const backlinkMode=process.env.MN_STICKY_BACKLINKS_TEST==='1';let backlinksRevision=0,backlinkItems=[],backlinkRequests=0;
  const noteTarget='51cab944-0920-4f5e-a5e7-34672f3a01d1',noteURL='mailnotes-sticky:'+noteTarget;
@@ -11,8 +14,13 @@ try {
  let attentionRevision=0;
  let modifiedAt='2026-12-08T08:00:00Z';
  let opacity=100,ghost=false,appearanceWhileExpanded=false;let popupExpanded=false,popupCalls=[];let images=new Map(),imagePickerCalls=0;let inventoryClosed=false,titleAccess=true;let policy={context:{enabled:false,foregroundOnly:true,appId:'',appName:'',titleContains:''},reminderUtc:'',reminderNotifiedUtc:''};let deleted=false,collapsed=false,drags=0,color='mint',topmost=false,originalWrites=0;let ready=false,closed=false,failSave=false,filesRevision=0,files=[],saves=[],revision=1,content='**Basis**',locked=false,mailRequests=[];
+ if(process.env.MN_STICKY_LOCKED_DELETE_TEST==='1')locked=true;
+ if(receivedMode)policy.reminderUtc='2020-01-02T15:00:00Z';
  const sourceTitleTest=process.env.MN_STICKY_SOURCE_TITLE_TEST==='1';
  const standalone=process.env.MN_STICKY_STANDALONE_TEST==='1';
+ let toolsPinned=false;let deleteEffect=false,deleteAttempts=0;
+ const puffMode=process.env.MN_STICKY_PUFF_TEST==='1';
+ const toolbarMode=process.env.MN_STICKY_TOOLBAR_TEST==='1';
  const initialTitle='Ihre Testversion wird am 28. Februar ablaufen';
  if(standalone)content='';
  const identity={mailNotesId:'note-A',messageId:'<native@example.invalid>',itemId:'stored-item',conversationId:'conv',mailboxAddress:'test@example.invalid',subject:'Editor-Test',senderName:'Test',senderAddress:'sender@example.invalid',mailDate:'2026-12-08T08:00:00Z'};
@@ -36,6 +44,101 @@ try {
  window.addEventListener('load',async()=>{try{
  await until(async()=>{return(await(await fetch('/test/state')).json()).ready},'sticky not ready');
  assert(document.documentElement.classList.contains('desktop-sticky'),'sticky appearance missing');
+ if(${process.env.MN_STICKY_TOOLBAR_TEST==='1'}){
+   const heading=document.querySelector('.note-title-row'),row=document.querySelector('.sticky-actions'),toggle=document.querySelector('.sticky-tools-toggle');
+   assert(row.hidden&&toggle.getAttribute('aria-expanded')==='false','tools hidden initially');
+   assert(!document.querySelector('.sticky-tools-toggle[hidden]'),'triangle always reachable');
+   const title=heading.querySelector('.section-title').getBoundingClientRect();assert(title.width>heading.clientWidth-40,'hidden toolbar frees title width');
+   heading.dispatchEvent(new MouseEvent('mouseenter'));await until(()=>!row.hidden,'hover opens actions');
+   heading.dispatchEvent(new MouseEvent('mouseleave'));await until(()=>row.hidden,'leaving hides actions');
+   toggle.focus();await until(()=>!row.hidden,'keyboard focus opens actions');
+   toggle.dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowDown',bubbles:true,cancelable:true}));
+   assert(row.contains(document.activeElement),'arrow down enters actions');
+   document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true}));
+   assert(row.hidden&&document.activeElement===toggle,'escape returns to triangle and hides');
+   toggle.click();await until(()=>toggle.getAttribute('aria-pressed')==='true'&&!toggle.disabled,'persistent open');
+   document.activeElement.blur();heading.dispatchEvent(new MouseEvent('mouseleave'));await pause(250);assert(!row.hidden,'pinned actions remain');
+   assert((await(await fetch('/test/state')).json()).toolsPinned,'preference saved to agent');
+   assert(localStorage.getItem('mailnotes-sticky-toolbar:test-sticky')==='open','local preference fallback');
+   for(const action of row.children){const a=action.getBoundingClientRect(),h=heading.getBoundingClientRect();assert(a.left>=h.left-1&&a.right<=h.right+1,'actions must wrap inside note width');}
+   toggle.click();await until(()=>!toggle.disabled&&row.hidden,'unpin closes immediately');
+   assert(!(await(await fetch('/test/state')).json()).toolsPinned,'auto mode saved');
+   if(${process.env.MN_TOOLBAR_PREVIEW==='open'})heading.dispatchEvent(new MouseEvent('mouseenter'));
+   document.getElementById('result').textContent='PASS sticky toolbar: hover, keyboard, title width, wrap and saved preference';return;
+ }
+ if(!${layoutMode}) document.querySelector('.note-title-row').dispatchEvent(new MouseEvent('mouseenter'));
+
+ if(${process.env.MN_STICKY_LOCKED_DELETE_TEST==='1'}){
+   const lock=document.getElementById('btn-note-lock');assert(lock.getAttribute('aria-pressed')==='true','start locked');
+   const close=document.querySelector('.sticky-actions').lastElementChild;
+   close.dispatchEvent(new MouseEvent('click',{ctrlKey:true,bubbles:true}));
+   await until(()=>!document.getElementById('note-delete-confirm').hidden,'locked delete must confirm');
+   document.getElementById('btn-note-delete-cancel').click();await until(()=>!close.disabled,'cancel completes');
+   let state=await(await fetch('/test/state')).json();assert(state.locked&&!state.deleted,'cancel keeps locked note');
+   close.dispatchEvent(new MouseEvent('click',{ctrlKey:true,bubbles:true}));
+   await until(()=>!document.getElementById('note-delete-confirm').hidden,'confirm again');
+   document.getElementById('btn-note-delete-confirm').click();
+   await until(async()=>{return(await(await fetch('/test/state')).json()).deleted},'locked note must delete');
+   state=await(await fetch('/test/state')).json();assert(state.locked,'deleting must not unlock first');
+   document.getElementById('result').textContent='PASS locked desktop deletion: confirmation, cancel preserves lock, delete without unlocking';return;
+ }
+
+ if(${process.env.MN_STICKY_LOCK_TEST==='1'}){
+   const lock=document.getElementById('btn-note-lock');
+   assert(lock&&!lock.hidden&&getComputedStyle(lock).display!=='none','lock must be visible');
+   const close=document.querySelector('.sticky-actions').lastElementChild;
+   assert(close.previousElementSibling===lock,'lock must precede close');
+   assert(lock.previousElementSibling.classList.contains('sticky-color-wrap'),'color must precede lock');
+   lock.click();await until(()=>document.querySelector('.note-lock-dialog[open]'),'first lock notice');
+   document.querySelector('.note-lock-dialog .confirm-button-primary').click();
+   await until(()=>lock.getAttribute('aria-pressed')==='true'&&!lock.disabled,'lock state');
+   assert(document.getElementById('note-content').contentEditable==='false','locked content must be read only');
+   lock.click();await until(()=>lock.getAttribute('aria-pressed')==='false'&&!lock.disabled,'unlock');
+   close.click();await until(async()=>{return(await(await fetch('/test/state')).json()).closed},'close after reading');
+   const state=await(await fetch('/test/state')).json();assert(state.locked,'unlock and read must relock on close');
+   document.getElementById('result').textContent='PASS sticky desktop lock placement, read-only, unlock and global auto-lock';return;
+ }
+
+ if(${receivedMode}){
+   await until(()=>document.querySelector('.sticky-policy-clock.due'),'received reminder has no due icon');
+   assert(getComputedStyle(document.querySelector('.sticky-policy-clock')).color==='rgb(184, 71, 71)','received due reminder must be red');
+   assert(!document.querySelector('.sticky-policy-status').hidden,'received reminder date missing');
+ }
+ if(${layoutMode}){
+   await fetch('/test/backlinks-add',{method:'POST'});
+   await until(()=>document.querySelectorAll('#backlinks-list .link-row').length===2,'backlinks missing');
+   const footer=document.getElementById('sticky-link-sections');assert(footer,'shared footer missing');
+   assert(footer.clientHeight>=22,'footer must leave room for an entire action');
+   assert(footer.getBoundingClientRect().bottom<=innerHeight+1,'footer outside note viewport');
+   if(innerHeight<300)assert(footer.scrollHeight>footer.clientHeight,'short note must scroll all link sections together');
+   for(const action of footer.querySelectorAll('.link-action')){
+     action.scrollIntoView({block:'nearest',inline:'nearest'});await pause(50);
+     const a=action.getBoundingClientRect(),f=footer.getBoundingClientRect();
+     assert(a.left>=f.left-1&&a.right<=f.right+1,'link action clipped horizontally');
+     assert(a.top>=f.top-1&&a.bottom<=f.bottom+1,'link action must be fully reachable by scrolling');
+     const copy=action.querySelector('.icon-copy');if(copy){const c=copy.getBoundingClientRect();assert(c.left+14<=a.right+0.5,'copy glyph exceeds button');assert(c.top+19<=a.bottom+0.5,'copy glyph clipped below');}
+   }
+   assert(document.documentElement.scrollWidth<=innerWidth+1,'page overflows horizontally');
+   footer.scrollTop=footer.scrollHeight;const last=footer.querySelector('#backlinks-list .link-row:last-child .link-action');assert(last,'last backlink action missing');
+   const rect=last.getBoundingClientRect(),bounds=footer.getBoundingClientRect();assert(rect.top>=bounds.top-1&&rect.bottom<=bounds.bottom+1,'last backlink unreachable');
+   document.documentElement.classList.add('sticky-collapsed');assert(getComputedStyle(footer).display==='none','collapsed note must not reserve link space');
+   document.documentElement.classList.remove('sticky-collapsed');
+   document.getElementById('result').textContent='PASS sticky link layout: shared scrolling, complete copy glyphs and reachable final backlinks at '+innerWidth+'x'+innerHeight;return;
+ }
+ if(${exchangeMode}){
+   const send=document.querySelector('[data-sticky-send]');assert(send,'send action missing');send.click();
+   await until(()=>document.querySelector('.exchange-field select')?.options.length===1,'recipient missing');
+   const files=document.querySelectorAll('.exchange-document input');await until(()=>document.querySelectorAll('.exchange-document input').length===1,'document selection missing');
+   assert(!document.querySelector('.exchange-document input').checked,'documents must be opt-in');
+   document.querySelector('.exchange-document input').checked=true;
+   const action=()=>Array.from(document.querySelectorAll('dialog[open] .sticky-policy-actions button')).find(b=>['Notiz senden','Send note','Notitie verzenden'].includes(b.textContent));
+   action().click();action()?.click();
+   await until(async()=>!!(await(await fetch('/test/state')).json()).sentPacket,'send did not queue');
+   const state=await(await fetch('/test/state')).json();assert(state.sentPacket.contact==='recipient-test','wrong recipient');assert(state.sentPacket.documents==='copy-file','only selected stored document IDs may be sent');assert(state.sentPacket.id==='test-sticky','sender note identity');
+   await until(()=>!document.querySelector('dialog[open]'),'send dialog did not close');
+   await until(async()=>!(await(await fetch('/test/state')).json()).popupExpanded,'popup must restore original window size');
+   document.getElementById('result').textContent='PASS desktop exchange: recipient, optional documents, queue and popup restoration';return;
+ }
  if(${backlinkMode}){
    const section=document.getElementById('backlinks-section');
    await until(async()=>(await(await fetch('/test/state')).json()).backlinkRequests>0,'initial backlinks request missing');
@@ -152,7 +255,8 @@ try {
  const headerActions=document.querySelector('.sticky-actions');
  const closeAction=headerActions.querySelector('button[aria-label^="Schließen"]');
  assert(headerActions.lastElementChild===closeAction,'close must be rightmost');
- assert(closeAction.previousElementSibling.classList.contains('sticky-color-wrap'),'color must be directly left of close');
+ assert(closeAction.previousElementSibling.id==='btn-note-lock','lock must be directly left of close');
+ assert(closeAction.previousElementSibling.previousElementSibling.classList.contains('sticky-color-wrap'),'color must be directly left of lock');
  const modifiedRow=document.querySelector('.sticky-modified');
  const expectedModified=new Date('2026-12-08T08:00:00Z').toLocaleString('de-DE',{year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit'}).replace(',','');
  assert(modifiedRow&&modifiedRow.querySelector('#note-modified').textContent===expectedModified,'last change is shown in local time');
@@ -458,6 +562,16 @@ try {
    await until(()=>!document.getElementById('note-delete-confirm').hidden,'Mac Control-click needs confirmation');
    assert(!document.documentElement.classList.contains('sticky-collapsed'),'folded paper must expand for confirmation');
    document.getElementById('btn-note-delete-confirm').click();
+   if(${process.env.MN_STICKY_PUFF_FAILURE==='1'}){
+     await until(()=>document.getElementById('native-editor-feedback').textContent.includes('Test delete failure'),'failure must be visible');
+     await until(()=>!close.disabled,'delete button restored');
+     assert(!document.documentElement.classList.contains('sticky-delete-effect'),'paper restored after failure');
+     assert(!document.querySelector('.sticky-delete-smoke'),'smoke removed after failure');
+     assert(!(await(await fetch('/test/state')).json()).deleteEffect,'native opacity restored');
+     close.dispatchEvent(new MouseEvent('click',{ctrlKey:true,bubbles:true}));
+     await until(()=>!document.getElementById('note-delete-confirm').hidden,'second confirmation');
+     document.getElementById('btn-note-delete-confirm').click();
+   }
    await until(async()=>{return(await(await fetch('/test/state')).json()).deleted},'confirmed Control-click must delete copy');
  }else{
    close.click();await until(async()=>{return(await(await fetch('/test/state')).json()).closed},'hide did not flush and close');
@@ -473,7 +587,9 @@ try {
   if(url.pathname==='/language/restart'){if(req.method!=='POST'||req.headers['x-mailnotes-language']!=='1')return reply({error:'missing_header'},403);languageRestarts++;return reply({ok:true});}
   if(url.pathname==='/language'){if(req.method==='POST'){if(req.headers['x-mailnotes-language']!=='1')return reply({error:'missing_header'},403);if(!['auto','de','en','nl'].includes(input.language))return reply({error:'invalid_language'},400);language=input.language;languageWrites++;}return reply({selected:language,language,activeLanguage:language,restartRequired:false});}
   if(url.pathname==='/sticky/external-open'){if(req.method!=='POST'||req.headers['x-mailnotes-editor-session']!=='session-token'||req.headers['x-mailnotes-sticky']!=='1')return reply({error:'missing_native_owner_header'},403);externalRequests.push(input);return reply({ok:true});}
-  if(url.pathname==='/test/state')return reply({backlinkRequests,noteLinkCalls,rememberedNote,externalRequests,language,languageWrites,languageRestarts,savedTitle,ready,closed,saves,content,locked,mailRequests,color,topmost,originalWrites,collapsed,drags,deleted,policy,popupExpanded,popupCalls,images:Object.fromEntries(images),imagePickerCalls,opacity,ghost,appearanceWhileExpanded});
+  if(url.pathname==='/sticky/exchange/state')return reply({contacts:[{id:'recipient-test',name:'Receiver <b>One</b>'}]});
+  if(url.pathname==='/sticky/exchange/send'){if(sentPacket)return reply({error:'duplicate'},400);sentPacket=input;return reply({id:'transfer-test'})}
+  if(url.pathname==='/test/state')return reply({toolsPinned,deleteEffect,deleteAttempts,sentPacket,backlinkRequests,noteLinkCalls,rememberedNote,externalRequests,language,languageWrites,languageRestarts,savedTitle,ready,closed,saves,content,locked,mailRequests,color,topmost,originalWrites,collapsed,drags,deleted,policy,popupExpanded,popupCalls,images:Object.fromEntries(images),imagePickerCalls,opacity,ghost,appearanceWhileExpanded});
   if(url.pathname==='/test/backlinks-add'){backlinkItems=[{id:'11111111-1111-1111-1111-111111111111',url:'mailnotes-sticky:11111111-1111-1111-1111-111111111111',title:'Overview <img>'},{id:'22222222-2222-2222-2222-222222222222',url:'mailnotes-sticky:22222222-2222-2222-2222-222222222222',title:'Second source'}];backlinksRevision++;return reply({ok:true})}
   if(url.pathname==='/test/backlinks-rename'){backlinkItems[0].title='Renamed overview';backlinksRevision++;return reply({ok:true})}
   if(url.pathname==='/test/backlinks-remove-one'){backlinkItems.shift();backlinksRevision++;return reply({ok:true})}
@@ -494,7 +610,8 @@ try {
   if(url.pathname==='/test/ghost-recover'){ghost=false;return reply({ok:true})}
   if(url.pathname==='/test/drop'){filesRevision++;files=[{id:'f1',name:'reference.pdf',path:'/tmp/reference.pdf',platform:'macos',local:true}];return reply({ok:true})}
   if(url.pathname==='/test/fail'){failSave=true;return reply({ok:true})}if(url.pathname==='/test/recover'){failSave=false;return reply({ok:true})}
-  if(url.pathname==='/sticky/delete'){deleted=true;return reply({ok:true})}
+  if(url.pathname==='/sticky/delete-effect'){deleteEffect=input.enabled==='1';return reply({ok:true})}
+  if(url.pathname==='/sticky/delete'){deleteAttempts++;if(process.env.MN_STICKY_PUFF_FAILURE==='1'&&deleteAttempts===1)return reply({message:'Test delete failure'},500);deleted=true;return reply({ok:true})}
   if(url.pathname==='/test/change-policy'){policy.reminderUtc=new Date(Date.now()+3600000).toISOString();return reply({ok:true})}
   if(url.pathname==='/sticky/policy')return reply({...policy,snoozeMinutes:[5,15,120]});
   if(url.pathname==='/test/deny-access'){titleAccess=false;return reply({ok:true})}
@@ -513,13 +630,13 @@ try {
   if(url.pathname==='/sticky/popup'){popupExpanded=input.expanded==='1';popupCalls.push(popupExpanded);return reply({ok:true})}
   if(url.pathname==='/sticky/title'){savedTitle=input.title;return reply({title:savedTitle});}
   if(url.pathname==='/sticky/file-picker'){filePickerCalls++;filesRevision++;return reply({ok:true});}
-  if(url.pathname==='/sticky/session')return reply({supportsFileLinkPicker:standalone,supportsNoteLinks:noteLinksMode,supportsNoteBacklinks:backlinkMode,backlinksRevision,supportsTitleEditing:standalone||sourceTitleTest,supportsAppearance:true,opacity,ghost,supportsNativeImages:true,supportsPopup:true,popupExpanded,windowWidth:popupExpanded?360:260,windowHeight:popupExpanded?420:120,supportsPolicies:sourceTitleTest||Boolean(process.env.MN_STICKY_POLICIES_TEST),policy,supportsCollapse:true,borderless:true,collapsed,state:closed?'closed':'open',identity,filesRevision,modifiedAt,attentionRevision,ready,closeRequested:false,closeRevision:0,color,topmost,sourceMailId:standalone?'':'source-id'});
+  if(url.pathname==='/sticky/session')return reply({supportsToolbarPreference:true,toolsPinned,supportsDeleteEffect:puffMode,deleteEffect,supportsExchange:exchangeMode||toolbarMode,supportsFileLinkPicker:standalone||toolbarMode,supportsNoteLinks:noteLinksMode||toolbarMode,supportsNoteBacklinks:backlinkMode||layoutMode,backlinksRevision,supportsTitleEditing:standalone||sourceTitleTest,supportsAppearance:true,opacity,ghost,supportsNativeImages:true,supportsPopup:true,popupExpanded,windowWidth:popupExpanded?360:260,windowHeight:popupExpanded?420:120,supportsPolicies:toolbarMode||receivedMode||sourceTitleTest||Boolean(process.env.MN_STICKY_POLICIES_TEST),policy,supportsCollapse:true,borderless:true,collapsed,state:closed?'closed':'open',identity,filesRevision,modifiedAt,attentionRevision,ready,closeRequested:false,closeRevision:0,color,topmost,sourceMailId:standalone?'':'source-id'});
   if(url.pathname==='/sticky/files')return reply({ok:true,files:standalone
    ? (filePickerCalls ? [{id:'free-file',name:'Referenz.pdf',path:'/tmp/Referenz.pdf',local:true}] : [])
    : [{id:'copy-file',name:'Reference.pdf',path:'/tmp/Reference.pdf',local:true}]});
   if(url.pathname==='/sticky/files/check')return reply({ok:true,available:true});
   if(url.pathname==='/sticky/mail'){mailRequests.push('source-id');return reply({ok:true})}
-  if(url.pathname==='/sticky/options'){if(input.opacity!==undefined){opacity=Number(input.opacity);ghost=input.ghost==='1';appearanceWhileExpanded=popupExpanded;}if(input.color)color=input.color;if(input.topmost!==undefined)topmost=input.topmost==='1';return reply({ok:true})}
+  if(url.pathname==='/sticky/options'){if(input.toolsPinned!==undefined)toolsPinned=input.toolsPinned==='1';if(input.opacity!==undefined){opacity=Number(input.opacity);ghost=input.ghost==='1';appearanceWhileExpanded=popupExpanded;}if(input.color)color=input.color;if(input.topmost!==undefined)topmost=input.topmost==='1';return reply({ok:true})}
   if(url.pathname==='/sticky/image-picker'){imagePickerCalls++;return reply({ok:true})}
   if(url.pathname==='/sticky/image'){const image=images.get(url.searchParams.get('imageId'));if(!image)return reply({error:'missing'},404);res.writeHead(200,{'Content-Type':image.mediaType});return res.end(Buffer.from(image.dataBase64,'base64'))}
   if(url.pathname==='/sticky/ready'){ready=true;return reply({ok:true})}if(url.pathname==='/sticky/close'){closed=true;return reply({ok:true})}
@@ -534,7 +651,8 @@ try {
    revision++;content=input.content;locked=input.lockAfterSave===true;modifiedAt='2026-12-10T12:00:00Z';return reply({saved:true,revision,mailNotesId:'note-A',isLocked:locked,modifiedAt});
   }
   if(url.pathname==='/sticky/note')return reply({found:true,mailNotesId:'note-A',revision,content,links:standalone?'':'mailnotes:51cab944-0920-4f5e-a5e7-34672f3a01d1',isLocked:locked,isFavorite:false,images:Array.from(images.values()).map(({imageId,mediaType})=>({imageId,mediaType})),reminderUtc:'',completedUtc:'',createdAt:'2026-12-08T08:00:00Z',modifiedAt});
-  if(url.pathname==='/note/lock/settings')return reply({enabled:true});
+  if(url.pathname==='/note/lock/settings')return reply({enabled:process.env.MN_STICKY_LOCK_TEST==='1'});
+  if(url.pathname==='/sticky/lock'){const p=new URLSearchParams(body);if(Number(p.get('expectedRevision'))!==revision)return reply({error:'conflict'},409);locked=p.get('locked')==='true';revision++;return reply({locked,revision});}
   if(url.pathname==='/appearance')return reply({iconStyle:'monochrome',updateAvailable:false});
   if(url.pathname==='/versioning')return reply({enabled:false,maxVersionsPerNote:50,retentionDays:365});
   if(url.pathname==='/filelinks')return reply({ok:true,files});if(url.pathname==='/filelinks/check')return reply({ok:true,available:true});
@@ -547,18 +665,18 @@ try {
   const file=path.resolve(root+'/dist','.'+url.pathname);
   if(file.startsWith(root+'/dist/')&&fs.existsSync(file)&&fs.statSync(file).isFile()){
    const type=file.endsWith('.html')?'text/html':file.endsWith('.js')?'application/javascript':file.endsWith('.css')?'text/css':'image/png';res.writeHead(200,{'Content-Type':type});
-   let data=fs.readFileSync(file);if(file.endsWith('editor.html'))data=Buffer.from(data.toString().replace('</body>','<pre id="result">RUNNING</pre><script>'+test+'</script></body>'));
+   let data=fs.readFileSync(file);if(file.endsWith('editor.html'))data=Buffer.from(data.toString().replace('</body>','<pre id="result" style="display:none">RUNNING</pre><script>'+test+'</script></body>'));
    return res.end(data);
   }
   reply({ok:true});
  });
  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
  const url='http://127.0.0.1:'+server.address().port+'/editor.html?nativeEditor=session-token&sticky=test-sticky';
- const complete=backlinkMode?'PASS desktop backlinks':noteLinksMode?'PASS desktop note links':process.env.MN_STICKY_LINKS_TEST?'PASS sticky links':process.env.MN_LANGUAGE?'PASS language '+process.env.MN_LANGUAGE:process.env.MN_STICKY_ATTENTION_TEST==='1'?'PASS sticky attention':sourceTitleTest?'PASS title layout':standalone?'PASS standalone sticky':process.env.MN_STICKY_APPEARANCE_TEST?'PASS sticky appearance':process.env.MN_STICKY_IMAGES_TEST?'PASS sticky images':'PASS sticky page';
+ const complete=process.env.MN_STICKY_TOOLBAR_TEST==='1'?'PASS sticky toolbar':process.env.MN_STICKY_LOCKED_DELETE_TEST==='1'?'PASS locked desktop deletion':process.env.MN_STICKY_LOCK_TEST==='1'?'PASS sticky desktop lock':layoutMode?'PASS sticky link layout':exchangeMode?'PASS desktop exchange':backlinkMode?'PASS desktop backlinks':noteLinksMode?'PASS desktop note links':process.env.MN_STICKY_LINKS_TEST?'PASS sticky links':process.env.MN_LANGUAGE?'PASS language '+process.env.MN_LANGUAGE:process.env.MN_STICKY_ATTENTION_TEST==='1'?'PASS sticky attention':sourceTitleTest?'PASS title layout':standalone?'PASS standalone sticky':process.env.MN_STICKY_APPEARANCE_TEST?'PASS sticky appearance':process.env.MN_STICKY_IMAGES_TEST?'PASS sticky images':'PASS sticky page';
  if(process.env.MN_WEBKIT_FIXTURE){
    const execFile=require('util').promisify(require('child_process').execFile);
-   try { console.log((await execFile(process.env.MN_WEBKIT_FIXTURE,[url,complete],{timeout:35000})).stdout.trim()); }
+   try { console.log((await execFile(process.env.MN_WEBKIT_FIXTURE,[url,complete,...(layoutMode?[process.env.MN_VIEWPORT_WIDTH||'420',process.env.MN_VIEWPORT_HEIGHT||'640']:[])],{timeout:35000})).stdout.trim()); }
    catch(error) { throw new Error(error.stdout || error.message); }
- }else console.log(await require(root+'/scripts/run-browser-fixture.cjs')({chrome:'/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',url,profile:path.join(temp,'profile'),complete,timeout:25000,screenshot:path.join(temp,'Native-Editor-Test.png')}));
+ }else console.log(await require(root+'/scripts/run-browser-fixture.cjs')({chrome:'/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',url,profile:path.join(temp,'profile'),complete,timeout:25000,viewport:{width:Number(process.env.MN_VIEWPORT_WIDTH||420),height:Number(process.env.MN_VIEWPORT_HEIGHT||640)},screenshot:path.join(temp,'Native-Editor-Test.png')}));
 } finally {if(server)await new Promise(r=>server.close(r));if(process.env.MN_KEEP_ARTIFACTS)console.log('Fixture artifacts: '+temp);else fs.rmSync(temp,{recursive:true,force:true})}
 })().catch(e=>{console.error(e);process.exitCode=1});

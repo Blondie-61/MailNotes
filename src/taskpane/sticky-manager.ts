@@ -1,3 +1,4 @@
+import { manageExchange, exchangeError } from './exchange';
 import { uiText, uiLocale } from "../i18n";
 import { manageStickyPolicy } from "./stickyPolicies";
 import { stickyColors } from "./stickyPalette";
@@ -11,7 +12,7 @@ async function request(path: string, values?: Record<string, string>, method = v
   const controller = new AbortController(), timer = setTimeout(() => controller.abort(), 10000);
   try {
     const response = await fetch(path + (method === "GET" ? "?" + params : ""), { method, ...(method !== "GET" ? { body: params } : {}), headers: { "X-MailNotes-Sticky": "1" }, signal: controller.signal });
-    const data = await response.json();if (!response.ok) throw new Error(data.message || uiText("sticky-manager.haftnotizen-nicht-verfugbar"));return data;
+    const data = await response.json();if (!response.ok) throw new Error(data.message || (data.error ? exchangeError(data.error) : uiText("sticky-manager.haftnotizen-nicht-verfugbar")));return data;
   } finally { clearTimeout(timer); }
 }
 const status = (error: unknown) => { document.getElementById("feedback")!.textContent = error instanceof Error ? error.message : String(error); };
@@ -57,3 +58,5 @@ document.getElementById("close")!.onclick = async () => { try { await request("/
 document.getElementById("cancel")!.onclick = () => (document.getElementById("confirm") as HTMLDialogElement).close();
 document.getElementById("delete")!.onclick = async () => { try { await request("/sticky/delete", { noteId: deleteId });(document.getElementById("confirm") as HTMLDialogElement).close();previous = "";await refresh(); } catch (error) { status(error); } };
 void refresh();setInterval(refresh, 1200);
+
+const exchange = document.createElement('button');exchange.type = 'button';exchange.textContent = uiText('exchange.manage');exchange.style.marginBottom = '16px';exchange.onclick = () => { void manageExchange(request).catch(status); };document.getElementById('notes')!.before(exchange);

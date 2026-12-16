@@ -16,7 +16,7 @@
         href="taskpane.css"
         rel="stylesheet"
         type="text/css" />
-<link rel="stylesheet" href="./stickyPolicies.css">
+<link rel="stylesheet" href="./stickyPolicies.css"><link rel="stylesheet" href="./exchange.css">
 </head>
 
 <body>
@@ -75,6 +75,11 @@
         <div id="icon-style-status" class="info-category-status" role="status"></div>
       </div>
         <div id="sticky-settings" hidden><button type="button" id="btn-sticky-manager">@@mailnotes:taskpane.haftnotizen@@</button><div id="sticky-settings-status" class="info-category-status"></div></div>
+      <div id="exchange-receive-settings" class="info-category-settings" hidden>
+        <label class="info-category-enabled"><input id="exchange-receive-enabled" type="checkbox" /><span>@@mailnotes:taskpane.received-notes-show@@</span></label>
+        <div class="info-category-help">@@mailnotes:taskpane.received-notes-show-help@@</div>
+        <div id="exchange-receive-status" class="info-category-status" role="status"></div>
+      </div>
       <div id="auto-lock-settings" class="info-category-settings" hidden>
         <label class="info-category-enabled"><input id="auto-lock-enabled" type="checkbox" /><span>@@mailnotes:taskpane.nach-bearbeitung-oder-entsperren-automatisch-sperren@@</span></label>
         <p class="versioning-hint">@@mailnotes:taskpane.sperrt-geanderte-notizen-beim-verlassen-nach-erfolgreicher@@</p>

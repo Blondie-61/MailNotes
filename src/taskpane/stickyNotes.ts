@@ -1,3 +1,6 @@
+import { setupStickyToolbar } from './stickyToolbar';
+import { playStickyDeleteEffect } from './stickyDeleteEffect';
+import { sendDesktopNote, exchangeError } from './exchange';
 import { editStickyLinks, stickyLinkIcon } from './stickyLinks';
 import { uiText } from "../i18n";
 import { editStickyAppearance } from './stickyAppearance';
@@ -32,7 +35,7 @@ export async function stickyRequest(path: string, values?: Record<string, string
     const response = await fetch(agentUrl + path + (method === "GET" ? "?" + params : ""), {
       method, ...(method !== "GET" ? { body: params } : {}), headers: { "X-MailNotes-Sticky": "1" }, signal: controller.signal
     });
-    const data = await response.json();if (!response.ok) throw new Error(data.message || uiText("stickyNotes.haftnotiz-nicht-verfugbar"));return data;
+    const data = await response.json();if (!response.ok) throw new Error(data.message || (path.startsWith('/sticky/exchange/') && data.error ? exchangeError(data.error) : '') || uiText("stickyNotes.haftnotiz-nicht-verfugbar"));return data;
   } finally { window.clearTimeout(timer); }
 }
 export function initializeStickyNotes(url: string, openMailLink: (url: string) => Promise<void>) {
@@ -167,14 +170,14 @@ function setupStickyTitle(title: HTMLElement, heading: HTMLElement, actions: HTM
       status(error instanceof Error ? error.message : String(error));
       return false;
     }).finally(() => {
-      input.readOnly = false;
+      input.readOnly = document.documentElement.classList.contains("sticky-locked");
       pending = undefined;
     });
     return pending;
   };
 
   button.addEventListener("click", event => {
-    if (event.ctrlKey) return;
+    if (event.ctrlKey || document.documentElement.classList.contains("sticky-locked")) return;
     input.value = full.textContent || "";
     editor.hidden = false;
     button.hidden = true;
@@ -208,6 +211,17 @@ export function setupStickyEditor(options: { flush: () => Promise<boolean>; mail
   let color = "white";
   color = applyStickyColor(nativeStickyId ? nativeEditorInitialState.color : color);
   document.documentElement.classList.add(nativeStickyId ? "desktop-sticky" : "sticky-color-preview");
+  if (nativeStickyId && !document.getElementById('sticky-link-sections')) {
+    const links = document.getElementById('links-list');
+    if (links) {
+      const footer = document.createElement('div');footer.id = 'sticky-link-sections';footer.className = 'sticky-link-sections';
+      links.before(footer);
+      for (const id of ['file-links-feedback', 'file-links-warning', 'links-list', 'file-links-list', 'backlinks-section']) {
+        const block = document.getElementById(id);if (block) footer.append(block);
+      }
+    }
+  }
+
   const palette = document.createElement("div");palette.className = "sticky-palette";palette.hidden = true;palette.setAttribute("role", "menu");
   const colorButton = document.createElement("button");colorButton.type = "button";colorButton.className = "sticky-color-button";colorButton.title = uiText("stickyNotes.hintergrundfarbe");colorButton.setAttribute("aria-label", uiText("stickyNotes.hintergrundfarbe"));colorButton.setAttribute("aria-expanded", "false");
   const paintPalette = () => { colorButton.style.background = stickyColors.find(c => c.id === color)?.hex || stickyColors[0].hex;for (const b of Array.from(palette.querySelectorAll("button"))) b.setAttribute("aria-checked", String(b.dataset.color === color)); };
@@ -309,7 +323,27 @@ export function setupStickyEditor(options: { flush: () => Promise<boolean>; mail
         finally { if (nativeEditorInitialState.supportsPopup === true) await setPopup(false); }
         if (!confirmed) return;
         if (!await options.flush()) throw new Error(uiText("stickyNotes.bitte-zuerst-den-speicherfehler-beheben"));
-        await stickyRequest("/sticky/delete", {});return;
+        let cleanup = () => {};
+        let nativeEffect = false;
+        try {
+          if (!window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+            if (nativeEditorInitialState.supportsDeleteEffect === true) {
+              await stickyRequest("/sticky/delete-effect", { enabled: "1" });nativeEffect = true;
+              for (let attempt = 0; attempt < 20; attempt++) {
+                if ((await stickyRequest("/sticky/session")).deleteEffect === true) break;
+                if (attempt === 19) throw new Error(uiText("stickyNotes.haftnotiz-nicht-verfugbar"));
+                await new Promise(resolve => setTimeout(resolve, 25));
+              }
+            }
+            cleanup = await playStickyDeleteEffect();
+          }
+          await stickyRequest("/sticky/delete", {});
+        } catch (error) {
+          cleanup();
+          if (nativeEffect) await stickyRequest("/sticky/delete-effect", { enabled: "0" }).catch(() => {});
+          throw error;
+        }
+        return;
       }
       const closed = await options.close();
       if (closed === false && document.documentElement.classList.contains("sticky-collapsed")) {
@@ -348,27 +382,56 @@ export function setupStickyEditor(options: { flush: () => Promise<boolean>; mail
       icon(ghost, '<path d="M5 21V10a7 7 0 0 1 14 0v11l-3-2-4 2-4-2z"/><path d="M9 10h.01M15 10h.01"/>');
       appearanceButtons.push(ghost);
     }
-    row.append(...policyButtons, ...appearanceButtons, pin);
+    row.append(pin, ...policyButtons);
+    const linkButtons: HTMLButtonElement[] = [];
     if (nativeEditorInitialState.sourceMailId !== "") {
       const mail = button(uiText("stickyNotes.mail-offnen"), async () => { await stickyRequest("/sticky/mail", {});status(uiText("stickyNotes.an-outlook-ubergeben"), true); });
       mail.title = uiText("stickyNotes.mail-offnen-mailnotes-taskpane-im-zugehorigen-postfach");
-      icon(mail, '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3 7 9 6 9-6"/>');
+      linkButtons.push(mail);icon(mail, '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3 7 9 6 9-6"/>');
     }
     if (nativeEditorInitialState.supportsFileLinkPicker === true) {
       const fileLink = button(uiText("stickyNotes.dateien-verknupfen"), async () => { await stickyRequest("/sticky/file-picker", {}); });
-      icon(fileLink, '<path d="M10 13a5 5 0 0 0 7.1 0l2-2a5 5 0 0 0-7.1-7.1l-1.2 1.2"/><path d="M14 11a5 5 0 0 0-7.1 0l-2 2a5 5 0 0 0 7.1 7.1l1.2-1.2"/>');
+      linkButtons.unshift(fileLink);icon(fileLink, '<path d="M10 13a5 5 0 0 0 7.1 0l2-2a5 5 0 0 0-7.1-7.1l-1.2 1.2"/><path d="M14 11a5 5 0 0 0-7.1 0l-2 2a5 5 0 0 0 7.1 7.1l1.2-1.2"/>');
     }
     if (nativeEditorInitialState.supportsNoteLinks === true) {
       const noteLinks = button(uiText('stickyLinks.actions'), async () => editStickyLinks({
         expanded, prepare: async () => (!saveTitle || await saveTitle()) && await options.flush(), insert: options.insertBufferedLink
       }));
-      noteLinks.dataset.stickyNoteLinks = 'true';icon(noteLinks, stickyLinkIcon);
+      linkButtons.push(noteLinks);noteLinks.dataset.stickyNoteLinks = 'true';icon(noteLinks, stickyLinkIcon);
     }
-    row.append(colorWrap, close);
+    if (nativeEditorInitialState.supportsExchange === true) {
+      const send = button(uiText('exchange.send'), async () => sendDesktopNote({
+        request: (path, values) => stickyRequest(path, values), expanded,
+        prepare: async () => (!saveTitle || await saveTitle()) && await options.flush(), feedback: message => status(message, true)
+      }));
+      linkButtons.push(send);send.dataset.stickySend = 'true';icon(send, '<path d="m22 2-7 20-4-9-9-4Z"/><path d="m22 2-11 11"/>');
+    }
+    row.append(...linkButtons, ...appearanceButtons, colorWrap);
+    const lock = document.getElementById("btn-note-lock");
+    if (lock) { lock.classList.add("sticky-icon-button");row.append(lock); }
+    row.append(close);
   }
   const heading = document.querySelector("#note-card .note-title-row");if (heading) {
     if (nativeStickyId) {
       heading.append(row);
+      const toolsToggle = setupStickyToolbar(heading as HTMLElement, row, {
+        id: nativeStickyId, pinned: nativeEditorInitialState.toolsPinned,
+        save: async pinned => { if (nativeEditorInitialState.supportsToolbarPreference === true) await stickyRequest('/sticky/options', { toolsPinned: pinned ? '1' : '0' }); },
+        error: status
+      });
+      // A folded paper follows its visible header height, including wrapped tools.
+      let lastHeaderHeight = 0, resizingHeader = false;
+      const resizeHeader = async () => {
+        if (resizingHeader || foldTarget !== null || !document.documentElement.classList.contains('sticky-collapsed')) return;
+        const height = Math.min(120, Math.max(32, Math.ceil(heading.getBoundingClientRect().bottom + 5)));
+        if (height === lastHeaderHeight) return;
+        lastHeaderHeight = height;resizingHeader = true;
+        try { await stickyRequest('/sticky/collapse', { collapsed: '1', height: String(height) }); }
+        catch (error) { status(error.message); }
+        finally { resizingHeader = false;requestAnimationFrame(() => { void resizeHeader(); }); }
+      };
+      new ResizeObserver(() => { void resizeHeader(); }).observe(heading);
+      new MutationObserver(() => { void resizeHeader(); }).observe(document.documentElement, { attributes: true, attributeFilter: ['class'] });
       const modifiedTime = document.getElementById("note-modified");
       if (modifiedTime?.parentElement) {
         const modified = modifiedTime.parentElement;
@@ -389,7 +452,7 @@ export function setupStickyEditor(options: { flush: () => Promise<boolean>; mail
 
       if (title) {
         if (nativeEditorInitialState.supportsTitleEditing === true)
-          saveTitle = setupStickyTitle(title, heading as HTMLElement, row, status);
+          saveTitle = setupStickyTitle(title, heading as HTMLElement, toolsToggle, status);
         else title.title = title.textContent || "";
       }
       refreshStickyState(nativeEditorInitialState);

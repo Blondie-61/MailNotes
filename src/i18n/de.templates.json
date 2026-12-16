@@ -141,5 +141,7 @@
   "sticky-manager.haftnotiz-wirklich-loschen": "Haftnotiz wirklich löschen?",
   "sticky-manager.diese-kopie-wird-dauerhaft-geloscht-die-ursprungliche": "Diese Kopie wird dauerhaft gelöscht. Die ursprüngliche E-Mail-Notiz bleibt erhalten.",
   "sticky-manager.abbrechen": "Abbrechen",
-  "sticky-manager.dauerhaft-loschen": "Dauerhaft löschen"
+  "sticky-manager.dauerhaft-loschen": "Dauerhaft löschen",
+  "taskpane.received-notes-show": "Empfangene Desktopnotizen im Vordergrund öffnen",
+  "taskpane.received-notes-show-help": "Neue Kopien öffnen sich und wackeln kurz. Ohne diese Option bleiben sie geschlossen im Eingang."
 }

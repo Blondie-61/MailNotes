@@ -70,7 +70,7 @@ if (nativeEditorMode) {
       headers.set("X-MailNotes-Sticky", "1");
       const json = (data: unknown) => Promise.resolve(new Response(JSON.stringify(data), { headers: { "Content-Type": "application/json" } }));
       if (url.pathname === "/version") return originalFetch(input, { ...init, headers }).then(async response => {
-        const info = await response.json();return new Response(JSON.stringify({ ...info, debugEnabled: false, capabilities: { noteImages: true, stickyNotes: true, fileLinks: info.capabilities?.stickyFileLinks === true } }), { headers: { "Content-Type": "application/json" } });
+        const info = await response.json();return new Response(JSON.stringify({ ...info, debugEnabled: false, capabilities: { noteLock: true, noteAutoLock: true, noteImages: true, stickyNotes: true, fileLinks: info.capabilities?.stickyFileLinks === true } }), { headers: { "Content-Type": "application/json" } });
       });
       if (["/note/tags", "/note/persons", "/tags", "/persons", "/backlinks"].includes(url.pathname)) return json([]);
       if (url.pathname === "/mail/refresh") return json({ ok: true, mailNotesId: nativeStickyId });
@@ -81,7 +81,11 @@ if (nativeEditorMode) {
       }
       if (url.pathname === "/pendingopen") return json({ found: false });
       if (url.pathname === "/repairqueue/count") return json({ count: 0 });
-      if (url.pathname === "/note/lock/settings") return json({ enabled: false });
+      if (url.pathname === "/note/lock") {
+        url.pathname = "/sticky/lock";
+        url.searchParams.set("id", nativeStickyId);url.searchParams.set("token", nativeEditorToken);
+        return originalFetch(url.href, { ...init, headers });
+      }
       if (url.pathname === "/versioning") return json({ enabled: false });
       if (url.pathname === "/note" || url.pathname === "/note/image") {
         url.pathname = url.pathname === "/note" ? "/sticky/note" : "/sticky/image";
