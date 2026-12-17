@@ -8327,6 +8327,15 @@ async function finishNativeEditor(discard = false): Promise<boolean> {
     await nativeEditorRequest("/editor/close", {});
     return true;
   } catch (error) {
+    if (discard && nativeStickyId) {
+      // The window host handles this locally even when the editor API is offline.
+      const webKit = (window as Window & {
+        webkit?: { messageHandlers?: { mailnotesDiscard?: { postMessage(value: string): void } } };
+      }).webkit?.messageHandlers?.mailnotesDiscard;
+      if (webKit) webKit.postMessage("discard");
+      else window.location.assign("about:blank#mailnotes-discard");
+      return true;
+    }
     setNativeEditorFeedback(error instanceof Error ? error.message : String(error));
     if (discardButton) discardButton.hidden = false;
     return false;
