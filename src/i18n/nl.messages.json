@@ -498,5 +498,16 @@
   "exchange.discovery-off": "Automatisch terugvinden wordt samen met lokaal delen ingeschakeld.",
   "exchange.discovery-unavailable": "Automatisch terugvinden is momenteel niet beschikbaar. Opgeslagen adressen worden nog steeds gebruikt.",
   "stickyToolbar.keep": "Actiebalk zichtbaar houden",
-  "stickyToolbar.auto": "Actiebalk automatisch verbergen"
+  "stickyToolbar.auto": "Actiebalk tonen bij aanwijzen",
+  "stickyToolbar.settings": "Actiebalk van bureaubladnotities",
+  "stickyToolbar.settings-help": "Geldt voor alle bureaubladnotities op deze computer. Geselecteerde pictogrammen verschijnen onder Meer.",
+  "stickyToolbar.more": "Meer",
+  "stickyToolbar.move-to-more": "{name} onder Meer tonen",
+  "stickyToolbar.move-up": "{name} omhoog verplaatsen",
+  "stickyToolbar.move-down": "{name} omlaag verplaatsen",
+  "stickyToolbar.reset": "Standaardwaarden herstellen",
+  "stickyToolbar.save-error": "De instellingen konden niet worden opgeslagen.",
+  "stickyToolbar.show": "Actiebalk tonen",
+  "stickyToolbar.hide": "Actiebalk verbergen",
+  "stickyNotes.title-format-help": "Gebruik dezelfde opmaak als in de notitie, bijvoorbeeld **vet**, *cursief* en [color=blue]kleur[/color]."
 }

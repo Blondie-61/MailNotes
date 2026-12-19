@@ -34,3 +34,32 @@
 .sticky-window-body { display: flex; flex: 1; flex-direction: column; min-height: 0; overflow: auto; }
 .sticky-window-body > :not(.sticky-window-list) { flex-shrink: 0; }
 .sticky-window-body .sticky-window-list { flex: 1 1 90px; max-height: none; }
+
+.sticky-toolbar-preferences[open] {
+  box-sizing: border-box;
+  width: min(440px, calc(100vw - 32px));
+  max-height: calc(100dvh - 32px);
+  display: grid;
+  grid-template-rows: minmax(0, 1fr) auto;
+  padding-block: 20px;
+  overflow: hidden;
+}
+.sticky-toolbar-preferences h2 { margin: 0 0 8px; }
+.sticky-toolbar-preferences p { margin: 0 0 12px; }
+.sticky-toolbar-preference-content { min-height: 0; overflow-y: auto; }
+.sticky-toolbar-preferences ol { list-style: none; margin: 0; padding: 0; }
+.sticky-toolbar-preference-actions {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+  padding-top: 12px;
+}
+.sticky-toolbar-preference-actions button { min-width: 0; white-space: normal; overflow-wrap: anywhere; }
+.sticky-toolbar-preferences li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto auto;
+  gap: 6px;
+  align-items: center;
+  padding: 3px 0;
+}
+.sticky-toolbar-preferences label { display: flex; align-items: center; gap: 3px; white-space: nowrap; }

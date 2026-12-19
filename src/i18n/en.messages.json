@@ -498,5 +498,16 @@
   "exchange.discovery-off": "Automatic discovery is enabled together with local sharing.",
   "exchange.discovery-unavailable": "Automatic discovery is currently unavailable. Saved addresses are still used.",
   "stickyToolbar.keep": "Keep actions visible",
-  "stickyToolbar.auto": "Hide actions automatically"
+  "stickyToolbar.auto": "Show actions on hover",
+  "stickyToolbar.settings": "Sticky note toolbar",
+  "stickyToolbar.settings-help": "Applies to all desktop notes on this computer. Selected icons appear under More.",
+  "stickyToolbar.more": "More",
+  "stickyToolbar.move-to-more": "Show {name} under More",
+  "stickyToolbar.move-up": "Move {name} up",
+  "stickyToolbar.move-down": "Move {name} down",
+  "stickyToolbar.reset": "Restore defaults",
+  "stickyToolbar.save-error": "The settings could not be saved.",
+  "stickyToolbar.show": "Show toolbar",
+  "stickyToolbar.hide": "Hide toolbar",
+  "stickyNotes.title-format-help": "Use the same inline formatting as the note, for example **bold**, *italic* and [color=blue]color[/color]."
 }

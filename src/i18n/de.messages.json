@@ -498,5 +498,16 @@
   "exchange.discovery-off": "Automatisches Wiederfinden wird zusammen mit dem lokalen Austausch eingeschaltet.",
   "exchange.discovery-unavailable": "Automatisches Wiederfinden ist derzeit nicht verfügbar. Die gespeicherten Adressen werden weiterhin verwendet.",
   "stickyToolbar.keep": "Aktionsleiste dauerhaft einblenden",
-  "stickyToolbar.auto": "Aktionsleiste automatisch ausblenden"
+  "stickyToolbar.auto": "Aktionsleiste nur beim Darüberfahren zeigen",
+  "stickyToolbar.settings": "Aktionsleiste der Haftnotizen",
+  "stickyToolbar.settings-help": "Gilt für alle Desktop-Notizen auf diesem Rechner. Markierte Symbole erscheinen unter „Mehr“.",
+  "stickyToolbar.more": "Mehr",
+  "stickyToolbar.move-to-more": "{name} unter „Mehr“ anzeigen",
+  "stickyToolbar.move-up": "{name} nach oben verschieben",
+  "stickyToolbar.move-down": "{name} nach unten verschieben",
+  "stickyToolbar.reset": "Standard wiederherstellen",
+  "stickyToolbar.save-error": "Die Einstellungen konnten nicht gespeichert werden.",
+  "stickyToolbar.show": "Aktionsleiste einblenden",
+  "stickyToolbar.hide": "Aktionsleiste ausblenden",
+  "stickyNotes.title-format-help": "Titelformatierung wie im Notiztext, zum Beispiel **fett**, *kursiv* und [color=blue]Farbe[/color]."
 }

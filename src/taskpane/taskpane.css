@@ -1895,11 +1895,13 @@ button:disabled {
   display: block;
   min-height: 1.3em;
 }
-.desktop-sticky:not(.sticky-collapsed) .sticky-title-wrapped .sticky-title-second:not([hidden]) { display: block; }
+.desktop-sticky:not(.sticky-collapsed) .sticky-title-wrapped .sticky-title-second:not([hidden]) {
+  display: block;
+}
 .desktop-sticky .sticky-actions { flex: 0 0 auto; flex-wrap: nowrap; gap: 1px; margin: 0; }
-.desktop-sticky .sticky-actions > button { border: 0; border-radius: 4px; background: transparent; padding: 3px; width: 23px; height: 23px; color: #777a80; }
-.desktop-sticky .sticky-actions > button:hover { background: #0000000a; }
-.desktop-sticky .sticky-actions > button[aria-pressed=true] { color: #16669c; background: #00000008; }
+.desktop-sticky :is(.sticky-actions, .sticky-tools-more-panel) > button { border: 0; border-radius: 4px; background: transparent; padding: 3px; width: 23px; height: 23px; color: #777a80; }
+.desktop-sticky :is(.sticky-actions, .sticky-tools-more-panel) > button:hover { background: #0000000a; }
+.desktop-sticky :is(.sticky-actions, .sticky-tools-more-panel) > button[aria-pressed=true] { color: #16669c; background: #00000008; }
 .desktop-sticky .sticky-icon-button svg { display: block; width: 17px; height: 17px; }
 .desktop-sticky .sticky-color-button { width: 18px; height: 18px; padding: 0; display: block; margin: 2px 0 0 4px; }
 .desktop-sticky .sticky-palette { left: auto; right: 0; top: 26px; }
@@ -1971,8 +1973,8 @@ button:disabled {
   text-align: right;
   cursor: pointer;
 }
-.desktop-sticky .sticky-policy-status.due, .desktop-sticky .sticky-actions > button.sticky-policy-clock.due { color: #b84747; }
-.desktop-sticky .sticky-actions > button.sticky-policy-clock.scheduled { color: #217b3e; }
+.desktop-sticky .sticky-policy-status.due, .desktop-sticky :is(.sticky-actions, .sticky-tools-more-panel) > button.sticky-policy-clock.due { color: #b84747; }
+.desktop-sticky :is(.sticky-actions, .sticky-tools-more-panel) > button.sticky-policy-clock.scheduled { color: #217b3e; }
 .sticky-collapsed .sticky-policy-status, .desktop-sticky .sticky-policy-status[hidden] { display: none; }
 
 .note-link-icon { display: inline-block; width: 15px; height: 15px; margin-right: 5px; vertical-align: -2px; flex: 0 0 auto; }
@@ -2002,29 +2004,69 @@ button:disabled {
 .sticky-collapsed .backlinks-section { display: none !important; }
 
 /* Desktop copies share the mail note edit lock; the lock itself stays reachable. */
-.desktop-sticky .sticky-actions #btn-note-lock { display: inline-flex; }
+.desktop-sticky :is(.sticky-actions, .sticky-tools-more-panel) #btn-note-lock { display: inline-flex; }
 .sticky-locked .sticky-title-input { cursor: default; }
 
-.desktop-sticky .sticky-actions #btn-note-lock.active { color: #a58a48; }
+.desktop-sticky :is(.sticky-actions, .sticky-tools-more-panel) #btn-note-lock.active { color: #a58a48; }
 
 /* Match the desktop toolbar baseline; mail-note icons retain their own sizing. */
-.desktop-sticky .sticky-actions #btn-note-lock > svg { width: 19px; height: 19px; transform: translateY(-1px); }
+.desktop-sticky :is(.sticky-actions, .sticky-tools-more-panel) #btn-note-lock > svg { width: 19px; height: 19px; transform: translateY(-1px); }
 
 /* Let the desktop show through while the confirmed delete puff dissipates. */
 html.sticky-delete-effect, .sticky-delete-effect body,
 .sticky-delete-effect #app, .sticky-delete-effect #note-card { background: transparent !important; }
 .sticky-delete-smoke { position: fixed; inset: 0; width: 100%; height: 100%; pointer-events: none; z-index: 2147483647; }
 
-/* The title keeps its first row; workflow controls are an optional second row. */
-.desktop-sticky #note-card .sticky-tools-heading { display:grid; grid-template-columns:minmax(0,1fr) 23px; column-gap:6px; row-gap:0; }
-.desktop-sticky #note-card .sticky-tools-heading > .section-title { grid-area:1 / 1; }
-.desktop-sticky #note-card .sticky-tools-heading > .sticky-tools-toggle { grid-area:1 / 2; align-self:start; }
-.desktop-sticky #note-card .sticky-tools-heading > .sticky-actions { grid-area:2 / 1 / 3 / -1; flex-wrap:wrap; width:100%; min-width:0; justify-content:flex-end; padding-top:4px; }
-.desktop-sticky .sticky-tools-heading > .sticky-actions[hidden] { display:none !important; }
-.desktop-sticky .sticky-tools-toggle { display:inline-flex; align-items:center; justify-content:center; width:23px; height:23px; padding:3px; border:0; border-radius:4px; background:transparent; color:#82858a; cursor:pointer; }
-.desktop-sticky .sticky-tools-toggle svg { display:block; width:13px; height:13px; transition:transform 100ms ease; }
-.desktop-sticky .sticky-tools-toggle[aria-expanded=true] svg { transform:rotate(90deg); }
-.desktop-sticky .sticky-tools-toggle:hover, .desktop-sticky .sticky-tools-pinned > .sticky-tools-toggle { background:#00000008; }
-.desktop-sticky .sticky-tools-toggle:focus-visible { outline:2px solid #7297b8; outline-offset:1px; }
-.desktop-sticky:not(.sticky-collapsed) #note-card .sticky-tools-heading.sticky-title-wrapped > .section-title { grid-area:1 / 1 / 2 / -1; }
-@media (prefers-reduced-motion:reduce) { .desktop-sticky .sticky-tools-toggle svg { transition:none; } }
+/* Keep actions alongside the title. In narrow windows they cover it while shown. */
+.desktop-sticky .sticky-actions[data-actions-hidden=true] > :not(.sticky-tools-toggle) { display: none !important; }
+.desktop-sticky .sticky-actions > .sticky-tools-toggle {
+  display: grid;
+  place-items: center;
+}
+.desktop-sticky .sticky-tools-toggle svg { width: 14px; height: 14px; }
+.desktop-sticky .sticky-tools-toggle[aria-expanded=true] svg { transform: rotate(180deg); }
+.desktop-sticky .sticky-tools-toggle:hover { background: #0000000a; }
+.desktop-sticky .sticky-actions > .sticky-tools-toggle[aria-pressed=true] { color: #16669c; background: #0000000d; }
+.desktop-sticky .sticky-tools-heading > .sticky-actions > * { flex-shrink: 0; }
+.desktop-sticky .sticky-tools-over-title > .sticky-actions {
+  position: absolute;
+  grid-area: auto;
+  inset: 0 0 auto auto;
+  z-index: 4;
+  max-width: 100%;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  background: var(--sticky-background, #fff);
+}
+@media (max-width: 345px) {
+  .desktop-sticky .sticky-tools-pinned > .sticky-actions > button { width: 18px; padding: 1px; }
+  .desktop-sticky .sticky-tools-pinned > .sticky-actions .sticky-color-button { width: 15px; height: 15px; margin-left: 1px; }
+}
+
+.desktop-sticky .sticky-tools-more[hidden],
+.desktop-sticky .sticky-tools-more-panel[hidden] { display: none !important; }
+.desktop-sticky .sticky-tools-more-panel {
+  position: absolute;
+  inset: auto 0 auto auto;
+  top: 100%;
+  z-index: 4;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 1px;
+  max-width: 100%;
+  padding: 3px;
+  border: 1px solid #0002;
+  border-radius: 6px;
+  background: var(--sticky-background, #fff);
+  box-shadow: 0 2px 6px #0002;
+}
+
+.desktop-sticky:not(.sticky-collapsed) .sticky-title-wrapped .sticky-title-full.sticky-title-measuring {
+  position: absolute;
+  display: inline-block;
+  width: max-content;
+  max-width: none;
+  white-space: pre;
+  visibility: hidden;
+}

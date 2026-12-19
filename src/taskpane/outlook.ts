@@ -1193,14 +1193,17 @@ function noteMarkdownMarkerEnd(text: string, opening: number, marker: NoteMarkdo
   return -1;
 }
 
-type NoteMarkdownRenderOptions = { readOnly?: boolean; imageUrl?: (imageId: string) => string | null };
+type NoteMarkdownRenderOptions = { title?: boolean; readOnly?: boolean; imageUrl?: (imageId: string) => string | null };
 
 function appendNoteMarkdown(parent: Node, text: string, checkboxCounter: { value: number }, options: NoteMarkdownRenderOptions = {}): void {
   let cursor = 0;
   let plainStart = 0;
   const colors = [...noteColorSpans(text), ...noteColorSpans(text, "size")];
   const flushPlain = (end: number) => {
-    if (end > plainStart) appendNoteSemanticText(parent, text.slice(plainStart, end));
+    if (end <= plainStart) return;
+    const plain = text.slice(plainStart, end);
+    if (options.title) parent.appendChild(document.createTextNode(plain));
+    else appendNoteSemanticText(parent, plain);
   };
   while (cursor < text.length) {
     const character = text[cursor];
@@ -1227,7 +1230,7 @@ function appendNoteMarkdown(parent: Node, text: string, checkboxCounter: { value
       cursor = color.end; plainStart = cursor;
       continue;
     }
-    if (character === "□" || character === "☑") {
+    if (!options.title && (character === "□" || character === "☑")) {
       flushPlain(cursor);
       const box = document.createElement("span");
       box.className = "note-markdown-checkbox";
@@ -1238,7 +1241,7 @@ function appendNoteMarkdown(parent: Node, text: string, checkboxCounter: { value
       plainStart = cursor;
       continue;
     }
-    if (character === "!" && (options.imageUrl || noteImageState)) {
+    if (!options.title && character === "!" && (options.imageUrl || noteImageState)) {
       const match = NOTE_IMAGE_REFERENCE.exec(text.slice(cursor));
       if (match?.index === 0) {
         const imageId = match[2].toLowerCase();
@@ -1262,7 +1265,7 @@ function appendNoteMarkdown(parent: Node, text: string, checkboxCounter: { value
         }
       }
     }
-    if (character === "[") {
+    if (!options.title && character === "[") {
       const match = /^\[([^\]\n]+)\]\((https?:\/\/[^\s)]+|mailto:[^\s)]+)\)/i.exec(text.slice(cursor));
       if (match) {
         const href = mnSafeNoteLinkUrl(match[2]);
@@ -8394,7 +8397,9 @@ async function initializeNativeEditorRuntime(): Promise<void> {
       const discard = document.getElementById("native-editor-discard");if (discard) discard.hidden = false;
     } finally { polling = false; }
   }, 600);
-  saveNativeStickyTitle = setupStickyEditor({ insertBufferedLink: insertBufferedDesktopLink, close: () => finishNativeEditor(), flush: () => requestAutosave(true), mailId: () => currentMailNotesId,
+  saveNativeStickyTitle = setupStickyEditor({
+    renderTitle: (parent, text) => appendNoteMarkdown(parent, text, { value: 0 }, { title: true }),
+    insertBufferedLink: insertBufferedDesktopLink, close: () => finishNativeEditor(), flush: () => requestAutosave(true), mailId: () => currentMailNotesId,
     confirmDelete: () => confirmNoteDeletion(uiText("outlook.haftnotiz-wirklich-loschen"),
       nativeEditorInitialState?.sourceMailId === ""
         ? uiText("outlook.diese-haftnotiz-wird-dauerhaft-geloscht")

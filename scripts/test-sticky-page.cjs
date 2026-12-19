@@ -3,7 +3,7 @@ const root=path.resolve(__dirname,'..');
 (async()=>{const temp=fs.mkdtempSync(path.join(os.tmpdir(),'mn-native-editor-'));let server;
 try {
  let language=process.env.MN_LANGUAGE || 'de';let languageWrites=0;let languageRestarts=0;let externalRequests=[];
- let savedTitle='Neue Haftnotiz', filePickerCalls=0;
+ let savedTitle='Neue Haftnotiz',savedTitleMarkup='', filePickerCalls=0;
  const receivedMode=process.env.MN_STICKY_RECEIVED_REMINDER_TEST==='1';
  const layoutMode=process.env.MN_STICKY_LINK_LAYOUT_TEST==='1';
  const exchangeMode=process.env.MN_STICKY_EXCHANGE_TEST==='1';let sentPacket=null;
@@ -18,7 +18,7 @@ try {
  if(receivedMode)policy.reminderUtc='2020-01-02T15:00:00Z';
  const sourceTitleTest=process.env.MN_STICKY_SOURCE_TITLE_TEST==='1';
  const standalone=process.env.MN_STICKY_STANDALONE_TEST==='1';
- let toolsPinned=false;let deleteEffect=false,deleteAttempts=0;
+ let toolsPinned=process.env.MN_STICKY_TOOLBAR_DEFAULT_TEST==='1'?undefined:false;let deleteEffect=false,deleteAttempts=0;
  const puffMode=process.env.MN_STICKY_PUFF_TEST==='1';
  const toolbarMode=process.env.MN_STICKY_TOOLBAR_TEST==='1';
  const initialTitle='Ihre Testversion wird am 28. Februar ablaufen';
@@ -44,26 +44,96 @@ try {
  window.addEventListener('load',async()=>{try{
  await until(async()=>{return(await(await fetch('/test/state')).json()).ready},'sticky not ready');
  assert(document.documentElement.classList.contains('desktop-sticky'),'sticky appearance missing');
+ if(${process.env.MN_STICKY_TOOLBAR_DEFAULT_TEST==='1'}){
+   const row=document.querySelector('.sticky-actions'),toggle=row.querySelector('.sticky-tools-toggle');
+   const prefs=[{id:'context',more:true}];
+   localStorage.setItem('mailnotes-desktop-toolbar-preferences',JSON.stringify(prefs));
+   window.dispatchEvent(new StorageEvent('storage',{key:'mailnotes-desktop-toolbar-preferences'}));
+   assert(toggle.getAttribute('aria-pressed')==='true'&&row.dataset.actionsHidden==='false','notes with no preference default to pinned');
+   assert(row.querySelector('.sticky-tools-more'),'default pinned toolbar applies More preferences');
+   toggle.click();
+   await until(async()=>localStorage.getItem('mailnotes-sticky-toolbar:test-sticky')==='auto'&&
+     (await(await fetch('/test/state')).json()).toolsPinned===false,'explicit automatic mode is saved');
+   document.getElementById('result').textContent='PASS sticky toolbar default and explicit override';return;
+ }
  if(${process.env.MN_STICKY_TOOLBAR_TEST==='1'}){
-   const heading=document.querySelector('.note-title-row'),row=document.querySelector('.sticky-actions'),toggle=document.querySelector('.sticky-tools-toggle');
-   assert(row.hidden&&toggle.getAttribute('aria-expanded')==='false','tools hidden initially');
-   assert(!document.querySelector('.sticky-tools-toggle[hidden]'),'triangle always reachable');
-   const title=heading.querySelector('.section-title').getBoundingClientRect();assert(title.width>heading.clientWidth-40,'hidden toolbar frees title width');
-   heading.dispatchEvent(new MouseEvent('mouseenter'));await until(()=>!row.hidden,'hover opens actions');
-   heading.dispatchEvent(new MouseEvent('mouseleave'));await until(()=>row.hidden,'leaving hides actions');
-   toggle.focus();await until(()=>!row.hidden,'keyboard focus opens actions');
-   toggle.dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowDown',bubbles:true,cancelable:true}));
-   assert(row.contains(document.activeElement),'arrow down enters actions');
-   document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true}));
-   assert(row.hidden&&document.activeElement===toggle,'escape returns to triangle and hides');
-   toggle.click();await until(()=>toggle.getAttribute('aria-pressed')==='true'&&!toggle.disabled,'persistent open');
-   document.activeElement.blur();heading.dispatchEvent(new MouseEvent('mouseleave'));await pause(250);assert(!row.hidden,'pinned actions remain');
+   const heading=document.querySelector('.note-title-row'),row=document.querySelector('.sticky-actions');
+   const toggle=heading.querySelector('.sticky-tools-toggle');
+   const select=()=>{
+     if (!${process.env.MN_NATIVE_TOOLBAR_CLICK==='1'}) {toggle.click();return;}
+     const rect=toggle.getBoundingClientRect();
+     window.nativeToolbarClick=[rect.left+rect.width/2,rect.top+rect.height/2];
+   };
+   assert(row.firstElementChild===toggle&&(row.dataset.actionsHidden==='true'),'triangle is first and actions start hidden');
+   assert(toggle.querySelector('path').getAttribute('d')==='m10 3-5 5 5 5z'&&getComputedStyle(toggle.querySelector('svg')).transform==='none','triangle points left when hidden');
+   const originalHeight=heading.getBoundingClientRect().height;
+   toggle.dispatchEvent(new MouseEvent('mouseover',{bubbles:true}));
+   await until(()=>row.dataset.actionsHidden==='false','hovering only the triangle opens the hidden actions');
+   heading.dispatchEvent(new MouseEvent('mouseleave'));
+   await until(()=>row.dataset.actionsHidden==='true','leaving the triangle hides the actions again');
+   heading.dispatchEvent(new MouseEvent('mouseenter'));await until(()=>!(row.dataset.actionsHidden==='true'),'hover opens actions');
+   const header=heading.getBoundingClientRect(),actions=row.getBoundingClientRect();
+   assert(Math.abs(actions.top-header.top)<3,'actions remain in the title row');
+   if (innerWidth<=260) {
+     assert(heading.classList.contains('sticky-tools-over-title'),'narrow hover overlays title');
+     assert(Math.abs(header.height-originalHeight)<5,'overlay does not add a title row');
+   }
+   const disabledAction=row.querySelector('button:not(.sticky-tools-toggle)');
+   disabledAction.disabled=true;
+   heading.dispatchEvent(new MouseEvent('mouseleave'));await until(()=>(row.dataset.actionsHidden==='true'),'leaving hides actions even when a command is disabled');
+   disabledAction.disabled=false;
+   if (!${process.env.MN_NATIVE_TOOLBAR_CLICK==='1'||process.env.MN_STICKY_TOOLBAR_PREFERENCES_TEST==='1'}) {
+     toggle.focus();
+     toggle.dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowDown',bubbles:true,cancelable:true}));
+     assert(row.contains(document.activeElement),'arrow down enters actions');
+     document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true}));
+     assert((row.dataset.actionsHidden==='true')&&document.activeElement===toggle,'escape returns to triangle and hides');
+   }
+   heading.dispatchEvent(new MouseEvent('mouseenter'));
+   await until(()=>row.dataset.actionsHidden==='false','hover is already open before pinning');
+   select();await until(()=>toggle.getAttribute('aria-pressed')==='true','click while open on hover pins the actions');
+   assert(getComputedStyle(toggle.querySelector('svg')).transform==='matrix(-1, 0, 0, -1, 0, 0)','triangle points right when shown');
+   document.activeElement.blur();heading.dispatchEvent(new MouseEvent('mouseleave'));await pause(250);assert(!(row.dataset.actionsHidden==='true'),'pinned actions remain');
    assert((await(await fetch('/test/state')).json()).toolsPinned,'preference saved to agent');
-   assert(localStorage.getItem('mailnotes-sticky-toolbar:test-sticky')==='open','local preference fallback');
-   for(const action of row.children){const a=action.getBoundingClientRect(),h=heading.getBoundingClientRect();assert(a.left>=h.left-1&&a.right<=h.right+1,'actions must wrap inside note width');}
-   toggle.click();await until(()=>!toggle.disabled&&row.hidden,'unpin closes immediately');
-   assert(!(await(await fetch('/test/state')).json()).toolsPinned,'auto mode saved');
-   if(${process.env.MN_TOOLBAR_PREVIEW==='open'})heading.dispatchEvent(new MouseEvent('mouseenter'));
+   select();await until(()=>(row.dataset.actionsHidden==='true'),'second triangle click hides');
+   await until(async()=>!(await(await fetch('/test/state')).json()).toolsPinned,'auto mode saved');
+   if (${process.env.MN_STICKY_TOOLBAR_PREFERENCES_TEST==='1'}) {
+     const manager=document.createElement('iframe');
+     manager.src='/sticky-manager.html?token=session-token&settings=toolbar';
+     manager.style.width='min(100%, 400px)';
+     manager.style.height='420px';
+     document.body.append(manager);
+     const dialog=()=>manager.contentDocument.querySelector('.sticky-toolbar-preferences[open]');
+     await until(dialog,'native settings URL opens toolbar preferences');
+     const footer=dialog().querySelector('.sticky-toolbar-preference-actions');
+     const buttons=Array.from(footer.querySelectorAll('button')).map(button=>button.getBoundingClientRect());
+     assert(buttons.every(button=>Math.abs(button.top-buttons[0].top)<1&&Math.abs(button.width-buttons[0].width)<1&&Math.abs(button.height-buttons[0].height)<1),'equal footer buttons in one row');
+     assert(buttons[2].bottom <= manager.contentWindow.innerHeight,'Save is visible without scrolling');
+     const preference=action=>Array.from(dialog().querySelectorAll('li')).find(li=>li.firstChild.textContent===action);
+     preference('Erinnerung').querySelector('button').click();
+     preference('Fensterzuordnung').querySelector('input').click();
+     Array.from(dialog().querySelectorAll('button')).find(b=>b.textContent==='Speichern').click();
+     heading.dispatchEvent(new MouseEvent('mouseenter'));
+     assert(!row.querySelector('.sticky-tools-more')&&row.querySelector('[data-sticky-action=context]'),'temporary toolbar shows all actions directly');
+     toggle.click();
+     await until(()=>row.querySelector('.sticky-tools-more'),'pinning uses the global More preference');
+     const more=row.querySelector('.sticky-tools-more');
+     const saved=JSON.parse(localStorage.getItem('mailnotes-desktop-toolbar-preferences'));
+     assert(saved[1].id==='reminder'&&saved[2].id==='context'&&saved[2].more,'global order and More selection are saved');
+     const visible=Array.from(row.querySelectorAll('[data-sticky-action]')).map(b=>b.dataset.stickyAction);
+     assert(visible[0]==='pin'&&visible[1]==='reminder'&&!visible.includes('context'),'actions rearranged without losing direct access to close');
+     heading.dispatchEvent(new MouseEvent('mouseenter'));
+     more.click();
+     const panel=heading.querySelector('.sticky-tools-more-panel');
+     assert(!panel.hidden&&panel.querySelector('[data-sticky-action=context]'),'More contains the chosen action');
+     assert(row.lastElementChild.getAttribute('aria-label').startsWith('Schließen'),'close stays outside More');
+     await until(()=>localStorage.getItem('mailnotes-sticky-toolbar:test-sticky')==='open','pin has finished saving');
+     toggle.click();
+     await until(()=>row.dataset.actionsHidden==='true'&&!row.querySelector('.sticky-tools-more'),'unpinning removes the More menu');
+     heading.dispatchEvent(new MouseEvent('mouseenter'));
+     assert(row.dataset.actionsHidden==='false'&&row.querySelector('[data-sticky-action=context]'),'the next hover shows the complete toolbar again');
+     manager.remove();
+   }
    document.getElementById('result').textContent='PASS sticky toolbar: hover, keyboard, title width, wrap and saved preference';return;
  }
  if(!${layoutMode}) document.querySelector('.note-title-row').dispatchEvent(new MouseEvent('mouseenter'));
@@ -346,6 +416,17 @@ try {
    document.getElementById('note-markdown-view').focus();
    await until(()=>fullTitle.textContent==='Wochenplan'&&titleInput.closest('.sticky-title-edit').hidden,'leaving the title must save it');
    assert((await(await fetch('/test/state')).json()).savedTitle==='Wochenplan','new title was not written to the agent');
+   titleButton.click();
+   titleInput.value='**Fett** und *kursiv* [color=blue]blau[/color]';
+   titleInput.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true}));
+   await until(()=>fullTitle.querySelector('strong')?.textContent==='Fett','title renders bold markup');
+   assert(fullTitle.querySelector('em')?.textContent==='kursiv' && fullTitle.querySelector('[data-note-color=blue]')?.textContent==='blau','title renders italic and color with the note parser');
+   const formattedState=await(await fetch('/test/state')).json();
+   assert(formattedState.savedTitle==='Fett und kursiv blau'&&formattedState.savedTitleMarkup.includes('**Fett**'),'plain menu title and markup are persisted separately');
+   titleButton.click();
+   assert(titleInput.value===formattedState.savedTitleMarkup,'editing reopens the markup');
+   titleInput.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true}));
+
    document.getElementById('note-markdown-view').dispatchEvent(new MouseEvent('click',{bubbles:true,detail:1}));
    const editor=document.getElementById('note-content');
    editor.textContent='Meine freie Notiz';
@@ -589,7 +670,7 @@ try {
   if(url.pathname==='/sticky/external-open'){if(req.method!=='POST'||req.headers['x-mailnotes-editor-session']!=='session-token'||req.headers['x-mailnotes-sticky']!=='1')return reply({error:'missing_native_owner_header'},403);externalRequests.push(input);return reply({ok:true});}
   if(url.pathname==='/sticky/exchange/state')return reply({contacts:[{id:'recipient-test',name:'Receiver <b>One</b>'}]});
   if(url.pathname==='/sticky/exchange/send'){if(sentPacket)return reply({error:'duplicate'},400);sentPacket=input;return reply({id:'transfer-test'})}
-  if(url.pathname==='/test/state')return reply({toolsPinned,deleteEffect,deleteAttempts,sentPacket,backlinkRequests,noteLinkCalls,rememberedNote,externalRequests,language,languageWrites,languageRestarts,savedTitle,ready,closed,saves,content,locked,mailRequests,color,topmost,originalWrites,collapsed,drags,deleted,policy,popupExpanded,popupCalls,images:Object.fromEntries(images),imagePickerCalls,opacity,ghost,appearanceWhileExpanded});
+  if(url.pathname==='/test/state')return reply({toolsPinned,deleteEffect,deleteAttempts,sentPacket,backlinkRequests,noteLinkCalls,rememberedNote,externalRequests,language,languageWrites,languageRestarts,savedTitle,savedTitleMarkup,ready,closed,saves,content,locked,mailRequests,color,topmost,originalWrites,collapsed,drags,deleted,policy,popupExpanded,popupCalls,images:Object.fromEntries(images),imagePickerCalls,opacity,ghost,appearanceWhileExpanded});
   if(url.pathname==='/test/backlinks-add'){backlinkItems=[{id:'11111111-1111-1111-1111-111111111111',url:'mailnotes-sticky:11111111-1111-1111-1111-111111111111',title:'Overview <img>'},{id:'22222222-2222-2222-2222-222222222222',url:'mailnotes-sticky:22222222-2222-2222-2222-222222222222',title:'Second source'}];backlinksRevision++;return reply({ok:true})}
   if(url.pathname==='/test/backlinks-rename'){backlinkItems[0].title='Renamed overview';backlinksRevision++;return reply({ok:true})}
   if(url.pathname==='/test/backlinks-remove-one'){backlinkItems.shift();backlinksRevision++;return reply({ok:true})}
@@ -628,9 +709,9 @@ try {
   if(url.pathname==='/sticky/drag'){drags++;return reply({ok:true})}
   if(url.pathname==='/sticky/collapse'){collapsed=input.collapsed==='1';return reply({ok:true})}
   if(url.pathname==='/sticky/popup'){popupExpanded=input.expanded==='1';popupCalls.push(popupExpanded);return reply({ok:true})}
-  if(url.pathname==='/sticky/title'){savedTitle=input.title;return reply({title:savedTitle});}
+  if(url.pathname==='/sticky/title'){savedTitle=input.title;savedTitleMarkup=input.titleMarkup||'';return reply({title:savedTitle,titleMarkup:savedTitleMarkup});}
   if(url.pathname==='/sticky/file-picker'){filePickerCalls++;filesRevision++;return reply({ok:true});}
-  if(url.pathname==='/sticky/session')return reply({supportsToolbarPreference:true,toolsPinned,supportsDeleteEffect:puffMode,deleteEffect,supportsExchange:exchangeMode||toolbarMode,supportsFileLinkPicker:standalone||toolbarMode,supportsNoteLinks:noteLinksMode||toolbarMode,supportsNoteBacklinks:backlinkMode||layoutMode,backlinksRevision,supportsTitleEditing:standalone||sourceTitleTest,supportsAppearance:true,opacity,ghost,supportsNativeImages:true,supportsPopup:true,popupExpanded,windowWidth:popupExpanded?360:260,windowHeight:popupExpanded?420:120,supportsPolicies:toolbarMode||receivedMode||sourceTitleTest||Boolean(process.env.MN_STICKY_POLICIES_TEST),policy,supportsCollapse:true,borderless:true,collapsed,state:closed?'closed':'open',identity,filesRevision,modifiedAt,attentionRevision,ready,closeRequested:false,closeRevision:0,color,topmost,sourceMailId:standalone?'':'source-id'});
+  if(url.pathname==='/sticky/session')return reply({supportsToolbarPreference:true,toolsPinned,supportsDeleteEffect:puffMode,deleteEffect,supportsExchange:exchangeMode||toolbarMode,supportsFileLinkPicker:standalone||toolbarMode,supportsNoteLinks:noteLinksMode||toolbarMode,supportsNoteBacklinks:backlinkMode||layoutMode,backlinksRevision,supportsTitleEditing:standalone||sourceTitleTest,supportsTitleMarkup:true,titleMarkup:savedTitleMarkup,supportsAppearance:true,opacity,ghost,supportsNativeImages:true,supportsPopup:true,popupExpanded,windowWidth:popupExpanded?360:260,windowHeight:popupExpanded?420:120,supportsPolicies:toolbarMode||process.env.MN_STICKY_TOOLBAR_DEFAULT_TEST==='1'||receivedMode||sourceTitleTest||Boolean(process.env.MN_STICKY_POLICIES_TEST),policy,supportsCollapse:true,borderless:true,collapsed,state:closed?'closed':'open',identity,filesRevision,modifiedAt,attentionRevision,ready,closeRequested:false,closeRevision:0,color,topmost,sourceMailId:standalone?'':'source-id'});
   if(url.pathname==='/sticky/files')return reply({ok:true,files:standalone
    ? (filePickerCalls ? [{id:'free-file',name:'Referenz.pdf',path:'/tmp/Referenz.pdf',local:true}] : [])
    : [{id:'copy-file',name:'Reference.pdf',path:'/tmp/Reference.pdf',local:true}]});
@@ -672,7 +753,7 @@ try {
  });
  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
  const url='http://127.0.0.1:'+server.address().port+'/editor.html?nativeEditor=session-token&sticky=test-sticky';
- const complete=process.env.MN_STICKY_TOOLBAR_TEST==='1'?'PASS sticky toolbar':process.env.MN_STICKY_LOCKED_DELETE_TEST==='1'?'PASS locked desktop deletion':process.env.MN_STICKY_LOCK_TEST==='1'?'PASS sticky desktop lock':layoutMode?'PASS sticky link layout':exchangeMode?'PASS desktop exchange':backlinkMode?'PASS desktop backlinks':noteLinksMode?'PASS desktop note links':process.env.MN_STICKY_LINKS_TEST?'PASS sticky links':process.env.MN_LANGUAGE?'PASS language '+process.env.MN_LANGUAGE:process.env.MN_STICKY_ATTENTION_TEST==='1'?'PASS sticky attention':sourceTitleTest?'PASS title layout':standalone?'PASS standalone sticky':process.env.MN_STICKY_APPEARANCE_TEST?'PASS sticky appearance':process.env.MN_STICKY_IMAGES_TEST?'PASS sticky images':'PASS sticky page';
+ const complete=process.env.MN_STICKY_TOOLBAR_DEFAULT_TEST==='1'?'PASS sticky toolbar default':process.env.MN_STICKY_TOOLBAR_TEST==='1'?'PASS sticky toolbar':process.env.MN_STICKY_LOCKED_DELETE_TEST==='1'?'PASS locked desktop deletion':process.env.MN_STICKY_LOCK_TEST==='1'?'PASS sticky desktop lock':layoutMode?'PASS sticky link layout':exchangeMode?'PASS desktop exchange':backlinkMode?'PASS desktop backlinks':noteLinksMode?'PASS desktop note links':process.env.MN_STICKY_LINKS_TEST?'PASS sticky links':process.env.MN_LANGUAGE?'PASS language '+process.env.MN_LANGUAGE:process.env.MN_STICKY_ATTENTION_TEST==='1'?'PASS sticky attention':sourceTitleTest?'PASS title layout':standalone?'PASS standalone sticky':process.env.MN_STICKY_APPEARANCE_TEST?'PASS sticky appearance':process.env.MN_STICKY_IMAGES_TEST?'PASS sticky images':'PASS sticky page';
  if(process.env.MN_WEBKIT_FIXTURE){
    const execFile=require('util').promisify(require('child_process').execFile);
    try { console.log((await execFile(process.env.MN_WEBKIT_FIXTURE,[url,complete,...(layoutMode?[process.env.MN_VIEWPORT_WIDTH||'420',process.env.MN_VIEWPORT_HEIGHT||'640']:[])],{timeout:35000})).stdout.trim()); }

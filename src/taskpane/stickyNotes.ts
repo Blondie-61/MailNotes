@@ -60,7 +60,7 @@ export function setStickySupported(value: boolean) {
   }, 1000);
 }
 function setupStickyTitle(title: HTMLElement, heading: HTMLElement, actions: HTMLElement,
-  status: (message: string) => void) {
+  status: (message: string) => void, renderTitle: (parent: Node, text: string) => void) {
   const button = document.createElement("button");
   button.type = "button";
   button.className = "sticky-title-button";
@@ -74,27 +74,49 @@ function setupStickyTitle(title: HTMLElement, heading: HTMLElement, actions: HTM
 
   const preference = "mailnotes-title-two-lines:" + nativeStickyId;
   let wrapped = localStorage.getItem(preference) === "1";
-  const measure = document.createElement("canvas").getContext("2d");
+  let titleSource = "";
   const layout = () => {
-    const reserved = actions.getBoundingClientRect().width + 6;
+    const reserved = heading.classList.contains('sticky-tools-over-title')
+      ? 0 : actions.getBoundingClientRect().width + 6;
     heading.style.setProperty("--sticky-title-reserved", reserved + "px");
-    if (!wrapped || !measure) return;
-    const style = getComputedStyle(button);
-    measure.font = [style.fontStyle, style.fontWeight, style.fontSize, style.fontFamily].join(" ");
-    const width = Math.max(0, heading.getBoundingClientRect().width - reserved);
+    if (!wrapped) return;
+
     const value = full.textContent || "";
-    const characters = Array.from(value);
+    const width = Math.max(0, title.clientWidth - reserved);
+    const walker = document.createTreeWalker(full, NodeFilter.SHOW_TEXT);
+    const nodes: Text[] = [];
+    while (walker.nextNode()) nodes.push(walker.currentNode as Text);
+    const range = document.createRange();
+    const setBoundary = (offset: number, end: boolean) => {
+      for (const node of nodes) {
+        if (offset <= node.length) {
+          if (end) range.setEnd(node, offset);
+          else range.setStart(node, offset);
+          return;
+        }
+        offset -= node.length;
+      }
+    };
+    range.selectNodeContents(full);
+    full.classList.add("sticky-title-measuring");
     let prefix = "";
-    for (const character of characters) {
-      if (measure.measureText(prefix + character).width > width) break;
+    for (const character of Array.from(value)) {
+      setBoundary(prefix.length + character.length, true);
+      if (range.getBoundingClientRect().width > width) break;
       prefix += character;
     }
+    full.classList.remove("sticky-title-measuring");
     if (prefix.length < value.length && !/\s/.test(value.charAt(prefix.length))) {
       const lastSpace = prefix.search(/\s+\S*$/);
       if (lastSpace > 0) prefix = prefix.slice(0, lastSpace);
     }
-    first.textContent = prefix;
-    second.textContent = value.slice(prefix.length).trimStart();
+    range.selectNodeContents(full);
+    setBoundary(prefix.length, true);
+    first.replaceChildren(range.cloneContents());
+    range.selectNodeContents(full);
+    const remainder = value.slice(prefix.length);
+    setBoundary(prefix.length + remainder.length - remainder.trimStart().length, false);
+    second.replaceChildren(range.cloneContents());
     second.hidden = !second.textContent;
   };
   const toggle = document.createElement("button");
@@ -120,23 +142,28 @@ function setupStickyTitle(title: HTMLElement, heading: HTMLElement, actions: HTM
   const observer = new ResizeObserver(layout);
   observer.observe(heading);
   observer.observe(actions);
+  new MutationObserver(layout).observe(heading, { attributes: true, attributeFilter: ["class"] });
   const input = document.createElement("input");
   input.className = "sticky-title-input";
   input.type = "text";
   input.maxLength = 200;
+  if (nativeEditorInitialState.supportsTitleMarkup) input.title = uiText("stickyNotes.title-format-help");
   input.setAttribute("aria-label", uiText("stickyNotes.titel-der-haftnotiz"));
   const editor = document.createElement("div");
   editor.className = "sticky-title-edit";
   editor.hidden = true;
   editor.append(input, toggle);
 
-  const showTitle = (value: string) => {
-    full.textContent = value;
+  const showTitle = (plain: string, markup = "") => {
+    titleSource = markup || plain;
+    full.replaceChildren();
+    if (markup) renderTitle(full, markup);
+    else full.textContent = plain;
     layout();
-    button.title = uiText("stickyNotes.rename-tooltip", { title: value });
-    button.setAttribute("aria-label", uiText("stickyNotes.rename-label", { title: value }));
+    button.title = uiText("stickyNotes.rename-tooltip", { title: plain });
+    button.setAttribute("aria-label", uiText("stickyNotes.rename-label", { title: plain }));
   };
-  showTitle(title.textContent || uiText("stickyNotes.haftnotiz"));
+  showTitle(title.textContent || uiText("stickyNotes.haftnotiz"), nativeEditorInitialState.titleMarkup);
   title.removeAttribute("title");
   title.replaceChildren(button, editor);
   applyWrap();
@@ -144,6 +171,7 @@ function setupStickyTitle(title: HTMLElement, heading: HTMLElement, actions: HTM
   const finish = (restoreFocus: boolean) => {
     editor.hidden = true;
     button.hidden = false;
+    layout();
     if (restoreFocus) button.focus({ preventScroll: true });
   };
 
@@ -152,17 +180,24 @@ function setupStickyTitle(title: HTMLElement, heading: HTMLElement, actions: HTM
     if (pending) return pending;
     if (editor.hidden) return Promise.resolve(true);
     const value = input.value.trim();
-    if (value === full.textContent) {
+    if (value === titleSource) {
       finish(restoreFocus);
       return Promise.resolve(true);
     }
-    if (!value) {
+    const formatted = document.createDocumentFragment();
+    if (nativeEditorInitialState.supportsTitleMarkup) renderTitle(formatted, value);
+    else formatted.textContent = value;
+    const plain = (formatted.textContent || "").trim();
+    if (!plain) {
       status(uiText("stickyNotes.bitte-einen-titel-eingeben"));
       return Promise.resolve(false);
     }
     input.readOnly = true;
-    pending = stickyRequest("/sticky/title", { title: value }).then(result => {
-      showTitle(result.title);
+    const fields = nativeEditorInitialState.supportsTitleMarkup
+      ? { title: plain, titleMarkup: plain === value ? "" : value }
+      : { title: value };
+    pending = stickyRequest("/sticky/title", fields).then(result => {
+      showTitle(result.title, result.titleMarkup);
       status("");
       finish(restoreFocus);
       return true;
@@ -178,7 +213,7 @@ function setupStickyTitle(title: HTMLElement, heading: HTMLElement, actions: HTM
 
   button.addEventListener("click", event => {
     if (event.ctrlKey || document.documentElement.classList.contains("sticky-locked")) return;
-    input.value = full.textContent || "";
+    input.value = titleSource;
     editor.hidden = false;
     button.hidden = true;
     input.focus({ preventScroll: true });
@@ -191,7 +226,19 @@ function setupStickyTitle(title: HTMLElement, heading: HTMLElement, actions: HTM
   });
   window.addEventListener("blur", () => { void save(); });
   editor.addEventListener("keydown", event => {
-    if (event.isComposing || (event.key !== "Enter" && event.key !== "Escape")) return;
+    if (event.isComposing) return;
+    const marker = ({ b: "**", i: "*", u: "++" } as Record<string, string>)[event.key.toLowerCase()];
+    if (event.target === input && !input.readOnly && (event.metaKey || event.ctrlKey) && !event.altKey && marker) {
+      event.preventDefault();
+      event.stopPropagation();
+      const start = input.selectionStart ?? 0, end = input.selectionEnd ?? start;
+      if (input.value.length + marker.length * 2 <= input.maxLength) {
+        input.setRangeText(marker + input.value.slice(start, end) + marker, start, end, "end");
+        input.setSelectionRange(start + marker.length, end + marker.length);
+      }
+      return;
+    }
+    if (event.key !== "Enter" && event.key !== "Escape") return;
     if (event.key === "Enter" && event.target === toggle) return;
     event.preventDefault();
     event.stopPropagation();
@@ -202,7 +249,7 @@ function setupStickyTitle(title: HTMLElement, heading: HTMLElement, actions: HTM
   return save;
 }
 
-export function setupStickyEditor(options: { flush: () => Promise<boolean>; mailId: () => string; confirmDelete: () => Promise<boolean>; close: () => Promise<unknown>; insertBufferedLink: () => Promise<void> }) {
+export function setupStickyEditor(options: { flush: () => Promise<boolean>; mailId: () => string; confirmDelete: () => Promise<boolean>; close: () => Promise<unknown>; insertBufferedLink: () => Promise<void>; renderTitle: (parent: Node, text: string) => void }) {
   const card = document.getElementById("note-card"), title = document.querySelector<HTMLElement>("#note-card .section-title");
   if (!card || !nativeEditorMode || !supported) return;
   let saveTitle: (() => Promise<boolean>) | undefined;
@@ -289,7 +336,7 @@ export function setupStickyEditor(options: { flush: () => Promise<boolean>; mail
   }
   const colorWrap = document.createElement("div");colorWrap.className = "sticky-color-wrap";colorWrap.append(colorButton, palette);row.appendChild(colorWrap);paintPalette();
   const button = (label: string, action: (button: HTMLButtonElement, event: MouseEvent) => Promise<void>, title = label) => {
-    const b = document.createElement("button");b.type = "button";b.textContent = label;b.title = title;b.setAttribute("aria-label", title);b.onclick = async event => { if (b.disabled) return;b.disabled = true;try { await closePalette();await action(b, event); } catch (error) { status(error.message); } finally { b.disabled = false; } };row.appendChild(b);return b;
+    const b = document.createElement("button");b.type = "button";b.textContent = label;b.title = title;b.setAttribute("aria-label", title);b.onclick = async event => { if (b.disabled) return;b.disabled = true;b.setAttribute("aria-busy", "true");try { await closePalette();await action(b, event); } catch (error) { status(error.message); } finally { b.disabled = false;b.removeAttribute("aria-busy"); } };row.appendChild(b);return b;
   };
   if (!nativeStickyId) {
     button(uiText("stickyNotes.als-haftnotiz-kopieren"), async () => {
@@ -382,39 +429,44 @@ export function setupStickyEditor(options: { flush: () => Promise<boolean>; mail
       icon(ghost, '<path d="M5 21V10a7 7 0 0 1 14 0v11l-3-2-4 2-4-2z"/><path d="M9 10h.01M15 10h.01"/>');
       appearanceButtons.push(ghost);
     }
+    pin.dataset.stickyAction = 'pin';
+    if (policyButtons[0]) policyButtons[0].dataset.stickyAction = 'context';
+    if (policyButtons[1]) policyButtons[1].dataset.stickyAction = 'reminder';
+    for (const action of appearanceButtons) action.dataset.stickyAction = 'appearance';
     row.append(pin, ...policyButtons);
     const linkButtons: HTMLButtonElement[] = [];
     if (nativeEditorInitialState.sourceMailId !== "") {
       const mail = button(uiText("stickyNotes.mail-offnen"), async () => { await stickyRequest("/sticky/mail", {});status(uiText("stickyNotes.an-outlook-ubergeben"), true); });
       mail.title = uiText("stickyNotes.mail-offnen-mailnotes-taskpane-im-zugehorigen-postfach");
-      linkButtons.push(mail);icon(mail, '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3 7 9 6 9-6"/>');
+      mail.dataset.stickyAction = "mail";linkButtons.push(mail);icon(mail, '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3 7 9 6 9-6"/>');
     }
     if (nativeEditorInitialState.supportsFileLinkPicker === true) {
       const fileLink = button(uiText("stickyNotes.dateien-verknupfen"), async () => { await stickyRequest("/sticky/file-picker", {}); });
-      linkButtons.unshift(fileLink);icon(fileLink, '<path d="M10 13a5 5 0 0 0 7.1 0l2-2a5 5 0 0 0-7.1-7.1l-1.2 1.2"/><path d="M14 11a5 5 0 0 0-7.1 0l-2 2a5 5 0 0 0 7.1 7.1l1.2-1.2"/>');
+      fileLink.dataset.stickyAction = "file";linkButtons.unshift(fileLink);icon(fileLink, '<path d="M10 13a5 5 0 0 0 7.1 0l2-2a5 5 0 0 0-7.1-7.1l-1.2 1.2"/><path d="M14 11a5 5 0 0 0-7.1 0l-2 2a5 5 0 0 0 7.1 7.1l1.2-1.2"/>');
     }
     if (nativeEditorInitialState.supportsNoteLinks === true) {
       const noteLinks = button(uiText('stickyLinks.actions'), async () => editStickyLinks({
         expanded, prepare: async () => (!saveTitle || await saveTitle()) && await options.flush(), insert: options.insertBufferedLink
       }));
-      linkButtons.push(noteLinks);noteLinks.dataset.stickyNoteLinks = 'true';icon(noteLinks, stickyLinkIcon);
+      linkButtons.push(noteLinks);noteLinks.dataset.stickyNoteLinks = 'true';noteLinks.dataset.stickyAction = 'links';icon(noteLinks, stickyLinkIcon);
     }
     if (nativeEditorInitialState.supportsExchange === true) {
       const send = button(uiText('exchange.send'), async () => sendDesktopNote({
         request: (path, values) => stickyRequest(path, values), expanded,
         prepare: async () => (!saveTitle || await saveTitle()) && await options.flush(), feedback: message => status(message, true)
       }));
-      linkButtons.push(send);send.dataset.stickySend = 'true';icon(send, '<path d="m22 2-7 20-4-9-9-4Z"/><path d="m22 2-11 11"/>');
+      linkButtons.push(send);send.dataset.stickySend = 'true';send.dataset.stickyAction = 'send';icon(send, '<path d="m22 2-7 20-4-9-9-4Z"/><path d="m22 2-11 11"/>');
     }
+    colorWrap.dataset.stickyAction = 'color';
     row.append(...linkButtons, ...appearanceButtons, colorWrap);
     const lock = document.getElementById("btn-note-lock");
-    if (lock) { lock.classList.add("sticky-icon-button");row.append(lock); }
+    if (lock) { lock.dataset.stickyAction = "lock";lock.classList.add("sticky-icon-button");row.append(lock); }
     row.append(close);
   }
   const heading = document.querySelector("#note-card .note-title-row");if (heading) {
     if (nativeStickyId) {
       heading.append(row);
-      const toolsToggle = setupStickyToolbar(heading as HTMLElement, row, {
+      setupStickyToolbar(heading as HTMLElement, row, {
         id: nativeStickyId, pinned: nativeEditorInitialState.toolsPinned,
         save: async pinned => { if (nativeEditorInitialState.supportsToolbarPreference === true) await stickyRequest('/sticky/options', { toolsPinned: pinned ? '1' : '0' }); },
         error: status
@@ -423,14 +475,20 @@ export function setupStickyEditor(options: { flush: () => Promise<boolean>; mail
       let lastHeaderHeight = 0, resizingHeader = false;
       const resizeHeader = async () => {
         if (resizingHeader || foldTarget !== null || !document.documentElement.classList.contains('sticky-collapsed')) return;
-        const height = Math.min(120, Math.max(32, Math.ceil(heading.getBoundingClientRect().bottom + 5)));
+        const floatingBottom = Array.from(heading.querySelectorAll<HTMLElement>('.sticky-tools-more-panel:not([hidden]), .sticky-tools-over-title > .sticky-actions:not([hidden])'))
+          .reduce((bottom, element) => Math.max(bottom, element.getBoundingClientRect().bottom), 0);
+        const height = Math.min(120, Math.max(32, Math.ceil(Math.max(heading.getBoundingClientRect().bottom, floatingBottom) + 5)));
         if (height === lastHeaderHeight) return;
         lastHeaderHeight = height;resizingHeader = true;
         try { await stickyRequest('/sticky/collapse', { collapsed: '1', height: String(height) }); }
         catch (error) { status(error.message); }
         finally { resizingHeader = false;requestAnimationFrame(() => { void resizeHeader(); }); }
       };
-      new ResizeObserver(() => { void resizeHeader(); }).observe(heading);
+      const headerObserver = new ResizeObserver(() => { void resizeHeader(); });
+      headerObserver.observe(heading);
+      headerObserver.observe(row);
+      const morePanel = heading.querySelector('.sticky-tools-more-panel');
+      if (morePanel) headerObserver.observe(morePanel);
       new MutationObserver(() => { void resizeHeader(); }).observe(document.documentElement, { attributes: true, attributeFilter: ['class'] });
       const modifiedTime = document.getElementById("note-modified");
       if (modifiedTime?.parentElement) {
@@ -452,7 +510,7 @@ export function setupStickyEditor(options: { flush: () => Promise<boolean>; mail
 
       if (title) {
         if (nativeEditorInitialState.supportsTitleEditing === true)
-          saveTitle = setupStickyTitle(title, heading as HTMLElement, toolsToggle, status);
+          saveTitle = setupStickyTitle(title, heading as HTMLElement, row, status, options.renderTitle);
         else title.title = title.textContent || "";
       }
       refreshStickyState(nativeEditorInitialState);

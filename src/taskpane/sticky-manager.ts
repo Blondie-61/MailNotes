@@ -1,3 +1,4 @@
+import { openToolbarPreferences } from './stickyToolbarPreferences';
 import { manageExchange, exchangeError } from './exchange';
 import { uiText, uiLocale } from "../i18n";
 import { manageStickyPolicy } from "./stickyPolicies";
@@ -60,3 +61,11 @@ document.getElementById("delete")!.onclick = async () => { try { await request("
 void refresh();setInterval(refresh, 1200);
 
 const exchange = document.createElement('button');exchange.type = 'button';exchange.textContent = uiText('exchange.manage');exchange.style.marginBottom = '16px';exchange.onclick = () => { void manageExchange(request).catch(status); };document.getElementById('notes')!.before(exchange);
+
+const preferences = document.createElement('button');
+preferences.type = 'button';
+preferences.textContent = uiText('stickyToolbar.settings');
+preferences.style.marginInlineStart = '6px';
+preferences.onclick = openToolbarPreferences;
+exchange.after(preferences);
+if (new URLSearchParams(location.search).get('settings') === 'toolbar') openToolbarPreferences();
