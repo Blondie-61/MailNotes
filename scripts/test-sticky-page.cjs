@@ -371,6 +371,25 @@ try {
    assert(localStorage.getItem('mailnotes-title-two-lines:test-sticky')===null,'one line restores the default preference');
    titleHeading.style.width='';
 
+   const originalTitle = fullTitle.textContent;
+   const enterTitle = value => {
+     titleButton.click();
+     titleInput.value = value;
+     titleInput.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true}));
+   };
+   const headingSource = '## Mail [size=small]1[/size] [size=tiny]Test[/size]';
+   enterTitle(headingSource);
+   await until(()=>titleEdit.hidden && fullTitle.textContent === 'Mail 1 Test','heading title strips markup in reading mode');
+   const titleSize = parseFloat(getComputedStyle(titleButton).fontSize);
+   assert(Math.abs(parseFloat(getComputedStyle(fullTitle).fontSize) / titleSize - 1.2) < .001,'title H2 uses the same scale as body H2');
+   assert(getComputedStyle(fullTitle.querySelector('[data-note-size=small]')).fontSize === '12px','small title text uses body size');
+   assert(getComputedStyle(fullTitle.querySelector('[data-note-size=tiny]')).fontSize === '10px','tiny title text uses body size');
+   const headingState = await(await fetch('/test/state')).json();
+   assert(headingState.savedTitle === 'Mail 1 Test' && headingState.savedTitleMarkup === headingSource,'heading syntax is persisted separately from the menu title');
+   enterTitle(originalTitle);
+   await until(()=>titleEdit.hidden && fullTitle.textContent === originalTitle,'original title is restored');
+   assert(getComputedStyle(fullTitle).fontSize === getComputedStyle(titleButton).fontSize,'plain title restores normal size');
+
    if(sourceTitleTest){
      assert(document.querySelector('[aria-label="Mail öffnen"]'),'mail action must remain visible for mail-linked notes');
      document.getElementById('result').textContent='PASS title layout on mail-linked sticky';

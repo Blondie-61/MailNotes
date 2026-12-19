@@ -59,8 +59,10 @@ export function setStickySupported(value: boolean) {
     finally { sourcePolling = false; }
   }, 1000);
 }
+type StickyTitleRenderer = (parent: Node, source: string, plainOnly?: boolean) => number;
+
 function setupStickyTitle(title: HTMLElement, heading: HTMLElement, actions: HTMLElement,
-  status: (message: string) => void, renderTitle: (parent: Node, text: string) => void) {
+  status: (message: string) => void, renderTitle: StickyTitleRenderer) {
   const button = document.createElement("button");
   button.type = "button";
   button.className = "sticky-title-button";
@@ -75,6 +77,7 @@ function setupStickyTitle(title: HTMLElement, heading: HTMLElement, actions: HTM
   const preference = "mailnotes-title-two-lines:" + nativeStickyId;
   let wrapped = localStorage.getItem(preference) === "1";
   let titleSource = "";
+  let legacyHeading = false;
   const layout = () => {
     const reserved = heading.classList.contains('sticky-tools-over-title')
       ? 0 : actions.getBoundingClientRect().width + 6;
@@ -157,11 +160,19 @@ function setupStickyTitle(title: HTMLElement, heading: HTMLElement, actions: HTM
   const showTitle = (plain: string, markup = "") => {
     titleSource = markup || plain;
     full.replaceChildren();
-    if (markup) renderTitle(full, markup);
-    else full.textContent = plain;
+    const level = nativeEditorInitialState.supportsTitleMarkup
+      ? renderTitle(full, titleSource, !markup)
+      : 0;
+    if (!nativeEditorInitialState.supportsTitleMarkup) full.textContent = plain;
+    legacyHeading = !markup && level > 0;
+    for (const line of [full, first, second]) {
+      line.className = line.className.replace(/\s+note-markdown-h[123]\b/g, "");
+      if (level) line.classList.add("note-markdown-h" + level);
+    }
+    const displayTitle = legacyHeading ? full.textContent || plain : plain;
     layout();
-    button.title = uiText("stickyNotes.rename-tooltip", { title: plain });
-    button.setAttribute("aria-label", uiText("stickyNotes.rename-label", { title: plain }));
+    button.title = uiText("stickyNotes.rename-tooltip", { title: displayTitle });
+    button.setAttribute("aria-label", uiText("stickyNotes.rename-label", { title: displayTitle }));
   };
   showTitle(title.textContent || uiText("stickyNotes.haftnotiz"), nativeEditorInitialState.titleMarkup);
   title.removeAttribute("title");
@@ -180,7 +191,7 @@ function setupStickyTitle(title: HTMLElement, heading: HTMLElement, actions: HTM
     if (pending) return pending;
     if (editor.hidden) return Promise.resolve(true);
     const value = input.value.trim();
-    if (value === titleSource) {
+    if (value === titleSource && !legacyHeading) {
       finish(restoreFocus);
       return Promise.resolve(true);
     }
@@ -249,7 +260,7 @@ function setupStickyTitle(title: HTMLElement, heading: HTMLElement, actions: HTM
   return save;
 }
 
-export function setupStickyEditor(options: { flush: () => Promise<boolean>; mailId: () => string; confirmDelete: () => Promise<boolean>; close: () => Promise<unknown>; insertBufferedLink: () => Promise<void>; renderTitle: (parent: Node, text: string) => void }) {
+export function setupStickyEditor(options: { flush: () => Promise<boolean>; mailId: () => string; confirmDelete: () => Promise<boolean>; close: () => Promise<unknown>; insertBufferedLink: () => Promise<void>; renderTitle: StickyTitleRenderer }) {
   const card = document.getElementById("note-card"), title = document.querySelector<HTMLElement>("#note-card .section-title");
   if (!card || !nativeEditorMode || !supported) return;
   let saveTitle: (() => Promise<boolean>) | undefined;

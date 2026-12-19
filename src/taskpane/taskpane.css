@@ -1720,8 +1720,10 @@ button:disabled {
 .note-history-diff .note-history-whole-change { display: block; margin-bottom: 8px; }
 
 /* Smaller note text uses fixed relative sizes, including nested markup. */
-.note-markdown-view [data-note-size="small"] { font-size: 12px; }
-.note-markdown-view [data-note-size="tiny"] { font-size: 10px; }
+.note-markdown-view [data-note-size="small"],
+.sticky-title-button [data-note-size="small"] { font-size: 12px; }
+.note-markdown-view [data-note-size="tiny"],
+.sticky-title-button [data-note-size="tiny"] { font-size: 10px; }
 #note-format-heading-menu, #note-format-list-menu, #note-format-task-menu { min-width: min(150px, calc(100vw - 12px)); }
 
 /* Let lines containing only small text shrink; mixed lines retain room for

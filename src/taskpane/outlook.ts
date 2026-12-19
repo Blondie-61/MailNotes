@@ -1463,6 +1463,17 @@ function renderNoteMarkdownView(source = getEditorText("note-content")): void {
   traceNoteMarkdownRender(view, source);
 }
 
+function noteMarkdownHeading(line: string): RegExpMatchArray | null {
+  return line.match(/^[ \t]{0,3}(#{1,3}) (.+)$/);
+}
+
+function renderStickyTitle(parent: Node, source: string, plainOnly = false): number {
+  const heading = noteMarkdownHeading(source);
+  if (plainOnly && !heading) parent.textContent = source;
+  else appendNoteMarkdown(parent, heading?.[2] ?? source, { value: 0 }, { title: true });
+  return heading?.[1].length ?? 0;
+}
+
 function renderNoteMarkdownInto(view: HTMLElement, source: string, options: NoteMarkdownRenderOptions = {}): void {
   if (!source) {
     view.textContent = uiText("outlook.fur-diese-e-mail-existiert-noch-keine");
@@ -1521,7 +1532,7 @@ function renderNoteMarkdownInto(view: HTMLElement, source: string, options: Note
     const row = document.createElement("div");
     row.className = "note-markdown-line";
     const task = line.match(/^([ \t]*(?:[-+*]|\d+[.)])[ \t]+)\[([ xX])\](?:[ \t]+(.*)|$)/);
-    const heading = line.match(/^[ \t]{0,3}(#{1,3}) (.+)$/);
+    const heading = noteMarkdownHeading(line);
     const quote = line.match(/^[ \t]{0,3}> ?(.*)$/);
     const unordered = line.match(/^[ \t]*[-+*] (.+)$/);
     const ordered = line.match(/^[ \t]*(\d+)[.)] (.+)$/);
@@ -8398,7 +8409,7 @@ async function initializeNativeEditorRuntime(): Promise<void> {
     } finally { polling = false; }
   }, 600);
   saveNativeStickyTitle = setupStickyEditor({
-    renderTitle: (parent, text) => appendNoteMarkdown(parent, text, { value: 0 }, { title: true }),
+    renderTitle: renderStickyTitle,
     insertBufferedLink: insertBufferedDesktopLink, close: () => finishNativeEditor(), flush: () => requestAutosave(true), mailId: () => currentMailNotesId,
     confirmDelete: () => confirmNoteDeletion(uiText("outlook.haftnotiz-wirklich-loschen"),
       nativeEditorInitialState?.sourceMailId === ""
