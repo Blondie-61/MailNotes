@@ -509,5 +509,5 @@
   "stickyToolbar.save-error": "Die Einstellungen konnten nicht gespeichert werden.",
   "stickyToolbar.show": "Aktionsleiste einblenden",
   "stickyToolbar.hide": "Aktionsleiste ausblenden",
-  "stickyNotes.title-format-help": "Titelformatierung wie im Notiztext, zum Beispiel ## Überschrift, **fett**, *kursiv*, [color=blue]Farbe[/color] und [size=small]klein[/size]."
+  "stickyNotes.title-format-help": "Titelformatierung wie im Notiztext, zum Beispiel H1–H3 mit #, ## oder ### vor dem Titel, **fett**, *kursiv*, [color=blue]Farbe[/color] und [size=small]klein[/size]."
 }

@@ -983,7 +983,9 @@ type NoteColorSpan = { start: number; openEnd: number; closeStart: number; end: 
 // Zitate und Code begrenzen ihn; deren Steuerzeichen bleiben ausserhalb
 // einer Textformatierung. Vorschau und Editor verwenden dieselben Grenzen.
 function noteMarkdownStructuralPrefix(line: string): number {
-  return line.match(/^((?:[ \t]*(?:[-+*]|\d+[.)])[ \t]+(?:\[[ xX]\](?:[ \t]+|$))?|[ \t]{0,3}(?:#{1,3} |>[ \t]?)))/)?.[1].length || 0;
+  const heading = noteMarkdownHeading(line);
+  if (heading) return heading[0].length - heading[2].length;
+  return line.match(/^((?:[ \t]*(?:[-+*]|\d+[.)])[ \t]+(?:\[[ xX]\](?:[ \t]+|$))?|[ \t]{0,3}>[ \t]?))/)?.[1].length || 0;
 }
 
 function noteFormatRanges(source: string, start = 0, end = source.length): { start: number; end: number }[] {
@@ -1464,7 +1466,14 @@ function renderNoteMarkdownView(source = getEditorText("note-content")): void {
 }
 
 function noteMarkdownHeading(line: string): RegExpMatchArray | null {
-  return line.match(/^[ \t]{0,3}(#{1,3}) (.+)$/);
+  const heading = line.match(/^[ \t]{0,3}(#{1,3})[ \t]+(\S.*)$/);
+  if (heading) return heading;
+  // Accept compact headings when the text starts with matching inline emphasis.
+  const compact = line.match(/^[ \t]{0,3}(#{1,3})(\*{1,3}[^*\s].*)$/);
+  if (!compact) return null;
+  const text = compact[2];
+  const marker = noteMarkdownMarkerAt(text, 0);
+  return marker && noteMarkdownMarkerEnd(text, 0, marker) > marker.length ? compact : null;
 }
 
 function renderStickyTitle(parent: Node, source: string, plainOnly = false): number {
@@ -2266,8 +2275,10 @@ function applyNoteMarkdownBlock(kind: string): void {
   let replacement = line;
   if (kind === "h1" || kind === "h2" || kind === "h3") {
     const prefix = "#".repeat(Number(kind[1])) + " ";
-    replacement = line.startsWith(prefix) ? line.slice(prefix.length)
-      : prefix + line.replace(knownPrefix, "");
+    const heading = noteMarkdownHeading(line);
+    const headingText = heading?.[2];
+    replacement = heading?.[1].length === Number(kind[1]) ? heading[2]
+      : prefix + (headingText ?? line.replace(knownPrefix, ""));
   } else if (kind === "quote") {
     replacement = /^> ?/.test(line) ? line.replace(/^> ?/, "") : "> " + line;
   } else if (kind === "codeblock") {
@@ -2284,11 +2295,14 @@ function applyNoteMarkdownBlock(kind: string): void {
   // Auswahl auf den bisherigen Text innerhalb der neuen Zeile zuruecksetzen.
   const relativeStart = start - lineStart;
   const relativeEnd = end - lineStart;
-  const addedPrefix = replacement.endsWith(line) ? replacement.length - line.length :
-    replacement.includes(line) ? replacement.indexOf(line) : 0;
+  const heading = noteMarkdownHeading(line);
+  const addedPrefix = heading && /^h[123]$/.test(kind)
+    ? replacement.length - line.length
+    : replacement.endsWith(line) ? replacement.length - line.length
+    : replacement.includes(line) ? replacement.indexOf(line) : 0;
   const restored = document.createRange();
-  restored.setStart(inserted, Math.min(replacement.length, addedPrefix + relativeStart));
-  restored.setEnd(inserted, Math.min(replacement.length, addedPrefix + relativeEnd));
+  restored.setStart(inserted, Math.max(0, Math.min(replacement.length, addedPrefix + relativeStart)));
+  restored.setEnd(inserted, Math.max(0, Math.min(replacement.length, addedPrefix + relativeEnd)));
   selection.removeAllRanges();
   selection.addRange(restored);
   mnMarkdownDiag("block-applied", { kind, lineLength: line.length });

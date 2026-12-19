@@ -509,5 +509,5 @@
   "stickyToolbar.save-error": "The settings could not be saved.",
   "stickyToolbar.show": "Show toolbar",
   "stickyToolbar.hide": "Hide toolbar",
-  "stickyNotes.title-format-help": "Use the same formatting as the note, for example ## Heading, **bold**, *italic*, [color=blue]color[/color] and [size=small]small[/size]."
+  "stickyNotes.title-format-help": "Use the same formatting as the note, for example H1–H3 with #, ## or ### before the title, **bold**, *italic*, [color=blue]color[/color] and [size=small]small[/size]."
 }

@@ -1446,9 +1446,9 @@ button:disabled {
 /* Markdown-Ansicht: nur Darstellung, keine Eingriffe in den Editor. */
 .note-markdown-line { min-height: 1.25em; }
 .note-markdown-heading { font-weight: 700; margin-top: .3em; }
-.note-markdown-h1 { font-size: 1.35em; }
-.note-markdown-h2 { font-size: 1.2em; }
-.note-markdown-h3 { font-size: 1.08em; }
+.note-markdown-h1 { font-size: 22px; }
+.note-markdown-h2 { font-size: 19px; }
+.note-markdown-h3 { font-size: 16px; }
 .note-markdown-quote { border-left: 3px solid #9ba6b2; padding-left: .7em; opacity: .88; }
 .note-markdown-list { padding-left: 1.5em; text-indent: -1.5em; }
 .note-markdown-list-marker { display: inline-block; width: 1.5em; text-indent: 0; }
@@ -1853,6 +1853,7 @@ button:disabled {
   text-overflow: ellipsis;
 }
 .desktop-sticky .sticky-title-full { display: block; }
+.sticky-title-button :is(.note-markdown-h1, .note-markdown-h2, .note-markdown-h3) { line-height: 1.4; }
 .desktop-sticky .sticky-title-edit {
   display: flex;
   align-items: center;

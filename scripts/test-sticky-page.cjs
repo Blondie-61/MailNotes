@@ -22,7 +22,7 @@ try {
  const puffMode=process.env.MN_STICKY_PUFF_TEST==='1';
  const toolbarMode=process.env.MN_STICKY_TOOLBAR_TEST==='1';
  const initialTitle='Ihre Testversion wird am 28. Februar ablaufen';
- if(standalone)content='';
+ if(standalone || sourceTitleTest)content='#***Eins***\n## **Zwei**\n### Drei';
  const identity={mailNotesId:'note-A',messageId:'<native@example.invalid>',itemId:'stored-item',conversationId:'conv',mailboxAddress:'test@example.invalid',subject:'Editor-Test',senderName:'Test',senderAddress:'sender@example.invalid',mailDate:'2026-12-08T08:00:00Z'};
  if(sourceTitleTest){identity.subject=initialTitle;policy.reminderUtc='2026-12-09T08:00:00Z';}
  if(standalone)Object.assign(identity,{messageId:'sticky:note-A',itemId:'',conversationId:'',mailboxAddress:'',subject:initialTitle,senderName:'',senderAddress:''});
@@ -380,12 +380,31 @@ try {
    const headingSource = '## Mail [size=small]1[/size] [size=tiny]Test[/size]';
    enterTitle(headingSource);
    await until(()=>titleEdit.hidden && fullTitle.textContent === 'Mail 1 Test','heading title strips markup in reading mode');
-   const titleSize = parseFloat(getComputedStyle(titleButton).fontSize);
-   assert(Math.abs(parseFloat(getComputedStyle(fullTitle).fontSize) / titleSize - 1.2) < .001,'title H2 uses the same scale as body H2');
+   const preview = document.getElementById('note-markdown-view');
+   const bodyHeadings = [1, 2, 3].map(level => preview.querySelector('.note-markdown-h'+level));
+   assert(bodyHeadings.every(Boolean),'the note body renders all three heading levels');
+   assert(bodyHeadings[0].querySelector('strong em')?.textContent === 'Eins','compact heading preserves bold and italic in the body');
+   assert(bodyHeadings[1].querySelector('strong')?.textContent === 'Zwei','spaced heading preserves bold in the body');
+   const choices = [...document.querySelectorAll('#note-format-heading-menu button')];
+   assert(choices.map(button=>button.dataset.mdSize || button.dataset.mdBlock).join() === 'tiny,small,default,h3,h2,h1','size menu runs from smallest to largest');
+   const sizes = bodyHeadings.map(element => parseFloat(getComputedStyle(element).fontSize));
+   assert(sizes[0]-sizes[1] === 3 && sizes[1]-sizes[2] === 3 && sizes[2] > parseFloat(getComputedStyle(preview).fontSize),'heading levels differ by three pixels');
+   assert(parseFloat(getComputedStyle(fullTitle).fontSize) === sizes[1],'title H2 matches body H2');
    assert(getComputedStyle(fullTitle.querySelector('[data-note-size=small]')).fontSize === '12px','small title text uses body size');
    assert(getComputedStyle(fullTitle.querySelector('[data-note-size=tiny]')).fontSize === '10px','tiny title text uses body size');
    const headingState = await(await fetch('/test/state')).json();
    assert(headingState.savedTitle === 'Mail 1 Test' && headingState.savedTitleMarkup === headingSource,'heading syntax is persisted separately from the menu title');
+   const icon = document.querySelector('.sticky-tools-toggle');
+   const iconHeight = icon.getBoundingClientRect().height;
+   for (const [prefix, level] of [['###', 3], ['#', 1]]) {
+     const label = 'Überschrift ' + level;
+     enterTitle(level === 1 ? prefix + '***' + label + '***' : prefix + ' ' + label);
+     await until(()=>titleEdit.hidden && fullTitle.textContent === label,'heading H'+level+' renders without markers');
+     assert(parseFloat(getComputedStyle(fullTitle).fontSize) === sizes[level-1],'title heading matches body H'+level);
+     assert(fullTitle.getBoundingClientRect().height >= parseFloat(getComputedStyle(fullTitle).lineHeight) - .5,'title row fits the full heading line');
+   }
+   assert(fullTitle.querySelector('strong em')?.textContent === 'Überschrift 1','compact heading preserves bold and italic in the title');
+   assert(icon.getBoundingClientRect().height === iconHeight,'heading height must not resize toolbar icons');
    enterTitle(originalTitle);
    await until(()=>titleEdit.hidden && fullTitle.textContent === originalTitle,'original title is restored');
    assert(getComputedStyle(fullTitle).fontSize === getComputedStyle(titleButton).fontSize,'plain title restores normal size');

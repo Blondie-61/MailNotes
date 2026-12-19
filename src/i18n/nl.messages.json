@@ -509,5 +509,5 @@
   "stickyToolbar.save-error": "De instellingen konden niet worden opgeslagen.",
   "stickyToolbar.show": "Actiebalk tonen",
   "stickyToolbar.hide": "Actiebalk verbergen",
-  "stickyNotes.title-format-help": "Gebruik dezelfde opmaak als in de notitie, bijvoorbeeld ## Kop, **vet**, *cursief*, [color=blue]kleur[/color] en [size=small]klein[/size]."
+  "stickyNotes.title-format-help": "Gebruik dezelfde opmaak als in de notitie, bijvoorbeeld H1–H3 met #, ## of ### vóór de titel, **vet**, *cursief*, [color=blue]kleur[/color] en [size=small]klein[/size]."
 }
